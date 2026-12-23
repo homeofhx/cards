@@ -14,7 +14,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
-import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import hx.cards.backup.AndroidBackupMediaStore
 import hx.cards.backup.BACKUP_EXTENSION
@@ -22,6 +21,7 @@ import hx.cards.backup.BACKUP_MIME_TYPE
 import hx.cards.backup.BackupManager
 import hx.cards.data.RoomCardsRepository
 import hx.cards.data.createCardsDatabase
+import hx.cards.ui.CardScanner
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -29,19 +29,9 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private var pickedImagePath by mutableStateOf<String?>(null)
-    private var pendingCameraPath: String? = null
+    private var showingScanner by mutableStateOf(false)
     private var pendingBackupContents: String? = null
     private lateinit var backupManager: BackupManager
-
-    private val takePicture = registerForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
-        val path = pendingCameraPath
-        if (saved && path != null) {
-            pickedImagePath = path
-        } else if (path != null) {
-            File(path).delete()
-        }
-        pendingCameraPath = null
-    }
 
     private val pickImage = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         uri?.let { pickedImagePath = saveImageToInternalStorage(it) }
@@ -49,7 +39,11 @@ class MainActivity : ComponentActivity() {
 
     private val requestCameraPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) launchCamera()
+            if (granted) {
+                showingScanner = true
+            } else {
+                Toast.makeText(this, "Allow camera access to scan a card.", Toast.LENGTH_LONG).show()
+            }
         }
 
     private val createBackupDocument = registerForActivityResult(
@@ -99,6 +93,15 @@ class MainActivity : ComponentActivity() {
                     )
                 },
             )
+            if (showingScanner) {
+                CardScanner(
+                    onCancel = { showingScanner = false },
+                    onConfirm = { path ->
+                        pickedImagePath = path
+                        showingScanner = false
+                    },
+                )
+            }
         }
     }
 
@@ -108,18 +111,10 @@ class MainActivity : ComponentActivity() {
             return
         }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-            launchCamera()
+            showingScanner = true
         } else {
             requestCameraPermission.launch(Manifest.permission.CAMERA)
         }
-    }
-
-    private fun launchCamera() {
-        val imageDirectory = File(filesDir, "card_images").apply { mkdirs() }
-        val imageFile = File(imageDirectory, "card_${System.currentTimeMillis()}.jpg")
-        pendingCameraPath = imageFile.absolutePath
-        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", imageFile)
-        takePicture.launch(uri)
     }
 
     private fun saveImageToInternalStorage(uri: Uri): String? = runCatching {

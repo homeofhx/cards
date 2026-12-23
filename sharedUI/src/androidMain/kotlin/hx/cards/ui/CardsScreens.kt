@@ -180,7 +180,7 @@ fun AddCardScreen(
         ) {
             ImageOrPlaceholder(currentImagePath, "NO PHOTO", 200, ContentScale.Fit)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { onPickImage(true) }) { Text("Take Picture") }
+                Button(onClick = { onPickImage(true) }) { Text("Scan Card") }
                 Button(onClick = { onPickImage(false) }) { Text("Open Gallery") }
             }
             OutlinedTextField(

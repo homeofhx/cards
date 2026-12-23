@@ -162,24 +162,15 @@ struct FloatingAddButton: View {
     }
 }
 
-enum ImagePickerSource: String, Identifiable {
-    case camera
-    case library
-
-    var id: String { rawValue }
-    var uiKitSource: UIImagePickerController.SourceType { self == .camera ? .camera : .photoLibrary }
-}
-
 struct ImagePicker: UIViewControllerRepresentable {
     @Environment(\.dismiss) private var dismiss
-    let sourceType: UIImagePickerController.SourceType
     let onImage: (UIImage) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
     func makeUIViewController(context: Context) -> UIImagePickerController {
         let picker = UIImagePickerController()
-        picker.sourceType = sourceType
+        picker.sourceType = .photoLibrary
         picker.delegate = context.coordinator
         return picker
     }

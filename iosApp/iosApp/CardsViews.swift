@@ -119,7 +119,8 @@ struct CardEditorScreen: View {
     @State private var name: String
     @State private var note: String
     @State private var imagePath: String?
-    @State private var source: ImagePickerSource?
+    @State private var showingScanner = false
+    @State private var showingGallery = false
 
     init(card: Card?) {
         self.card = card
@@ -133,14 +134,13 @@ struct CardEditorScreen: View {
             VStack(spacing: 16) {
                 LocalImage(path: imagePath, placeholder: "NO PHOTO", height: 200, contentMode: .fit)
                 HStack {
-                    Button("Take Picture") {
-                        source = .camera
+                    Button("Scan Card") {
+                        showingScanner = true
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))
 
                     Button("Open Gallery") {
-                        source = .library
+                        showingGallery = true
                     }
                     .buttonStyle(.borderedProminent)
                 }
@@ -169,8 +169,11 @@ struct CardEditorScreen: View {
                 Button("Cancel") { dismiss() }
             }
         }
-        .sheet(item: $source) { source in
-            ImagePicker(sourceType: source.uiKitSource) { image in
+        .fullScreenCover(isPresented: $showingScanner) {
+            CardScanner { imagePath = $0 }
+        }
+        .sheet(isPresented: $showingGallery) {
+            ImagePicker { image in
                 imagePath = ImageStore.save(image)
             }
         }
