@@ -3,12 +3,14 @@ package hx.cards.ui
 import android.graphics.Bitmap
 import android.os.SystemClock
 import android.util.Log
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.TorchState
 import androidx.camera.core.UseCaseGroup
 import androidx.camera.view.PreviewView
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -92,7 +94,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.min
 
-private const val HOLD_MILLIS = 600L
+private const val HOLD_MILLIS = 500L
 private const val FRAME_INTERVAL_MILLIS = 100L
 private val ScanGreen = Color(0xFF67E5AE)
 
@@ -179,6 +181,9 @@ private fun LiveCardCamera(
     var ready by remember { mutableStateOf(false) }
     var shutter by remember { mutableStateOf<(() -> Unit)?>(null) }
     var capturing by remember { mutableStateOf(false) }
+    var toggleTorch by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var torchOn by remember { mutableStateOf(false) }
+    var changingTorch by remember { mutableStateOf(false) }
 
     DisposableEffect(previewView, lifecycleOwner, viewportSize) {
         if (viewportSize == IntSize.Zero) return@DisposableEffect onDispose {}
@@ -192,6 +197,7 @@ private fun LiveCardCamera(
         val capture = ImageCapture.Builder().setTargetRotation(rotation).build()
         val providerFuture = ProcessCameraProvider.getInstance(context)
         var provider: ProcessCameraProvider? = null
+        var torchCamera: Camera? = null
         var active = true
         var lastAnalyzed = 0L
         var lastDetection = 0L
@@ -204,9 +210,10 @@ private fun LiveCardCamera(
             }
         }
         previewView.previewStreamState.observe(lifecycleOwner, streamObserver)
+        val torchObserver = Observer<Int> { state -> torchOn = state == TorchState.ON }
 
         fun takePhoto() {
-            if (!active || !ready || capturing) return
+            if (!active || !ready || capturing || changingTorch) return
             capturing = true
             holdStartedAt = null
             val previousCorners = anchor
@@ -250,6 +257,24 @@ private fun LiveCardCamera(
             })
         }
 
+        fun changeTorch(camera: Camera) {
+            if (!active || !ready || capturing || changingTorch) return
+            changingTorch = true
+            anchor = null
+            holdStartedAt = null
+            val request = camera.cameraControl.enableTorch(!torchOn)
+            request.addListener({
+                if (active) {
+                    changingTorch = false
+                    try {
+                        request.get()
+                    } catch (_: Exception) {
+                        if (ready) showError("Couldn’t change the flashlight. Try again.")
+                    }
+                }
+            }, mainExecutor)
+        }
+
         analysis.setAnalyzer(worker) { frame ->
             val now = SystemClock.elapsedRealtime()
             if (now - lastAnalyzed < FRAME_INTERVAL_MILLIS) {
@@ -265,7 +290,7 @@ private fun LiveCardCamera(
                 frame.close()
             }
             mainExecutor.execute {
-                if (!active || !ready || capturing) return@execute
+                if (!active || !ready || capturing || changingTorch) return@execute
                 if (corners == null || SystemClock.elapsedRealtime() - now > 350) {
                     anchor = null
                     holdStartedAt = null
@@ -302,7 +327,12 @@ private fun LiveCardCamera(
                         .addUseCase(analysis)
                         .addUseCase(capture)
                         .build()
-                    cameraProvider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, group)
+                    val camera = cameraProvider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, group)
+                    if (camera.cameraInfo.hasFlashUnit()) {
+                        torchCamera = camera
+                        camera.cameraInfo.torchState.observe(lifecycleOwner, torchObserver)
+                        toggleTorch = { changeTorch(camera) }
+                    }
                     shutter = ::takePhoto
                 } catch (_: Exception) {
                     showError("The rear camera is unavailable.")
@@ -312,10 +342,17 @@ private fun LiveCardCamera(
         onDispose {
             active = false
             shutter = null
+            toggleTorch = null
+            torchOn = false
+            changingTorch = false
             ready = false
             capturing = false
             holdStartedAt = null
             previewView.previewStreamState.removeObserver(streamObserver)
+            torchCamera?.apply {
+                cameraInfo.torchState.removeObserver(torchObserver)
+                cameraControl.enableTorch(false)
+            }
             analysis.clearAnalyzer()
             provider?.unbind(preview, analysis, capture)
             worker.shutdown()
@@ -339,14 +376,22 @@ private fun LiveCardCamera(
             CaptureHint(holdStartedAt, capturing)
         }
         Box(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 20.dp, vertical = 16.dp)) {
+            val canCapture = ready && !capturing && !changingTorch
             TextButton(
                 onClick = onCancel,
                 modifier = Modifier.align(Alignment.TopStart),
             ) { Text("Cancel", color = Color.White) }
 
+            TextButton(
+                onClick = { toggleTorch?.invoke() },
+                enabled = canCapture && toggleTorch != null,
+                modifier = Modifier.align(Alignment.TopEnd),
+                colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
+            ) { Text(if (torchOn) "Close Flashlight" else "Open Flashlight") }
+
             Button(
                 onClick = { shutter?.invoke() },
-                enabled = ready && !capturing,
+                enabled = canCapture,
                 modifier = Modifier.align(
                     if (viewportSize.width > viewportSize.height) Alignment.CenterEnd else Alignment.BottomCenter,
                 ).size(76.dp)

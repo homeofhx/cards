@@ -7,6 +7,7 @@ struct CardsScreen: View {
     @State private var showingEditor = false
     @State private var showingAbout = false
     @State private var cardToEdit: Card?
+    @State private var cardToDelete: Card?
     @State private var searchText = ""
     private let columns = [
         GridItem(.flexible(), spacing: 12),
@@ -22,7 +23,7 @@ struct CardsScreen: View {
         Group {
             if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 SearchResultsList(
-                    entries: searchResults.map(SearchEntry.card),
+                    entries: searchResults.map(LibraryItem.card),
                     emptyMessage: "No cards found"
                 )
             } else if model.cards.isEmpty {
@@ -33,10 +34,9 @@ struct CardsScreen: View {
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: 12) {
                         ForEach(model.cards, id: \.id) { card in
-                            NavigationLink(destination: CardDetailScreen(card: card)) {
+                            LibraryDetailLink(item: .card(card)) {
                                 LibraryTile(name: card.name, imagePath: card.imagePath, placeholder: "NO PHOTO")
                             }
-                            .buttonStyle(.plain)
                             .contextMenu {
                                 Button {
                                     cardToEdit = card
@@ -45,7 +45,7 @@ struct CardsScreen: View {
                                     Label("Edit", systemImage: "pencil")
                                 }
                                 Button(role: .destructive) {
-                                    model.delete(card)
+                                    cardToDelete = card
                                 } label: {
                                     Label("Delete", systemImage: "trash")
                                 }
@@ -57,8 +57,13 @@ struct CardsScreen: View {
                 }
             }
         }
+        .confirmDeletion(
+            "Do you really want to delete this card? You can't undo this operation!",
+            item: $cardToDelete,
+            onDelete: model.delete
+        )
         .navigationTitle("Cards")
-        .searchable(text: $searchText, prompt: "Search cards")
+        .librarySearch(text: $searchText, prompt: "Search cards")
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 BackupRestoreMenu {
@@ -91,24 +96,58 @@ struct CardsScreen: View {
 }
 
 struct CardDetailScreen: View {
+    private let imageHeight: CGFloat = 300
+
     let card: Card
+    let image: UIImage?
+    let anchor: CardPhotoAnchor
+    let artworkOpacity: Double
+    let chromeOpacity: Double
+    let onBack: () -> Void
+    let onOpenImage: () -> Void
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                LocalImage(path: card.imagePath, placeholder: "NO PHOTO", height: 300, contentMode: .fit)
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("About this card")
-                        .font(.headline)
-                        .foregroundStyle(.tint)
-                    Text(card.note.isEmpty ? "No description" : card.note)
-                        .font(.body)
+        VStack(spacing: 0) {
+            LibraryDetailBar(title: card.name, onBack: onBack)
+                .opacity(chromeOpacity)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Group {
+                        if let image {
+                            Button(action: onOpenImage) {
+                                Image(uiImage: image)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: imageHeight)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("View full-screen image")
+                        } else {
+                            ZStack {
+                                Color(uiColor: .tertiarySystemFill)
+                                Text("NO PHOTO").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                            }
+                            .frame(height: imageHeight)
+                        }
+                    }
+                    .background(CardPhotoAnchorView(anchor: anchor))
+                    .opacity(artworkOpacity)
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("About this card")
+                            .font(.headline)
+                            .foregroundStyle(.tint)
+                        Text(card.note.isEmpty ? "No description" : card.note)
+                            .font(.body)
+                    }
+                    .padding(.horizontal)
+                    .opacity(chromeOpacity)
                 }
-                .padding(.horizontal)
             }
         }
-        .navigationTitle(card.name)
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

@@ -59,26 +59,41 @@ struct CardScanner: View {
 
             GeometryReader { layout in
                 ZStack(alignment: .topLeading) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        Text("Cancel")
-                            .padding(.horizontal, 16)
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
+                    HStack {
+                        Button {
+                            dismiss()
+                        } label: {
+                            Text("Cancel")
+                                .padding(.horizontal, 16)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        Spacer(minLength: 8)
+
+                        Button(action: camera.toggleTorch) {
+                            Text(camera.isTorchOn ? "Close Flashlight" : "Open Flashlight")
+                                .padding(.horizontal, 16)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!camera.canToggleTorch)
+                        .opacity(camera.canToggleTorch ? 1 : 0.5)
                     }
-                    .buttonStyle(.plain)
+
                     Button(action: camera.capture) {
                         ZStack {
                             Circle().strokeBorder(.white, lineWidth: 3)
                             Circle().fill(.white).padding(8)
                         }
                         .frame(width: 76, height: 76)
-                        .opacity(camera.isReady && !camera.isCapturing ? 1 : 0.5)
+                        .opacity(camera.canCapture ? 1 : 0.5)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Take photo")
-                    .disabled(!camera.isReady || camera.isCapturing)
+                    .disabled(!camera.canCapture)
                     .frame(
                         maxWidth: .infinity, maxHeight: .infinity,
                         alignment: layout.size.width > layout.size.height ? .trailing : .bottom

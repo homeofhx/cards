@@ -2,7 +2,29 @@ import SwiftUI
 import UIKit
 import SharedLogic
 
-enum SearchEntry {
+extension View {
+    func confirmDeletion<Item>(
+        _ message: String,
+        item: Binding<Item?>,
+        onDelete: @escaping (Item) -> Void
+    ) -> some View {
+        alert(
+            "",
+            isPresented: Binding(
+                get: { item.wrappedValue != nil },
+                set: { if !$0 { item.wrappedValue = nil } }
+            ),
+            presenting: item.wrappedValue
+        ) { selectedItem in
+            Button("Cancel", role: .cancel) {}
+            Button("Delete", role: .destructive) { onDelete(selectedItem) }
+        } message: { _ in
+            Text(message)
+        }
+    }
+}
+
+enum LibraryItem {
     case card(Card)
     case deck(Deck)
 
@@ -30,20 +52,13 @@ enum SearchEntry {
     var placeholder: String {
         switch self {
         case .card: "NO PHOTO"
-        case .deck: "NO CARDS"
-        }
-    }
-
-    @ViewBuilder var destination: some View {
-        switch self {
-        case .card(let card): CardDetailScreen(card: card)
-        case .deck(let deck): DeckDetailScreen(deck: deck)
+        case .deck(let deck): deck.cards.isEmpty ? "NO CARDS" : "NO PHOTO"
         }
     }
 }
 
 struct SearchResultsList: View {
-    let entries: [SearchEntry]
+    let entries: [LibraryItem]
     let emptyMessage: String
 
     var body: some View {
@@ -55,30 +70,34 @@ struct SearchResultsList: View {
             ScrollView {
                 LazyVStack(spacing: 8) {
                     ForEach(entries, id: \.id) { entry in
-                        NavigationLink(destination: entry.destination) {
-                            HStack(spacing: 14) {
-                                LocalImage(
-                                    path: entry.imagePath,
-                                    placeholder: entry.placeholder,
-                                    height: 72,
-                                    contentMode: .fill,
-                                    fixedWidth: 72
-                                )
-                                Text(entry.name)
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(2)
-                                Spacer()
-                            }
-                            .padding(8)
-                            .background(Color(uiColor: .secondarySystemBackground))
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                        LibraryDetailLink(item: entry) {
+                            row(entry)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
                 .padding(.horizontal)
             }
         }
+    }
+
+    private func row(_ entry: LibraryItem) -> some View {
+        HStack(spacing: 14) {
+            LocalImage(
+                path: entry.imagePath,
+                placeholder: entry.placeholder,
+                height: 72,
+                contentMode: .fill,
+                fixedWidth: 72
+            )
+            .cardSourcePhoto()
+            Text(entry.name)
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+            Spacer()
+        }
+        .padding(8)
+        .background(Color(uiColor: .secondarySystemBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 }
 
@@ -90,6 +109,7 @@ struct LibraryTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             LocalImage(path: imagePath, placeholder: placeholder, height: 150, contentMode: .fill)
+                .cardSourcePhoto()
             Text(name)
                 .font(.body)
                 .foregroundStyle(.primary)

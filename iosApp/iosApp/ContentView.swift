@@ -98,21 +98,23 @@ struct ContentView: View {
     @StateObject private var model = CardsAppModel()
 
     var body: some View {
-        TabView {
-            NavigationView {
-                CardsScreen()
-            }
-            .navigationViewStyle(.stack)
-            .tabItem {
-                Label("Cards", systemImage: "rectangle.stack")
-            }
+        LibraryPresentationHost {
+            TabView {
+                NavigationView {
+                    CardsScreen()
+                }
+                .navigationViewStyle(.stack)
+                .tabItem {
+                    Label("Cards", systemImage: "rectangle.stack")
+                }
 
-            NavigationView {
-                DecksScreen()
-            }
-            .navigationViewStyle(.stack)
-            .tabItem {
-                Label("Decks", systemImage: "square.stack.3d.up")
+                NavigationView {
+                    DecksScreen()
+                }
+                .navigationViewStyle(.stack)
+                .tabItem {
+                    Label("Decks", systemImage: "square.stack.3d.up")
+                }
             }
         }
         .environmentObject(model)

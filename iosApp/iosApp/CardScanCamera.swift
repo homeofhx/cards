@@ -12,13 +12,19 @@ struct CardScanPhoto {
 
 final class CardScanCamera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBufferDelegate,
     AVCapturePhotoCaptureDelegate {
-    static let holdDuration: TimeInterval = 0.6
+    static let holdDuration: TimeInterval = 0.5
 
     @Published private(set) var photo: CardScanPhoto?
     @Published private(set) var holdStartedAt: TimeInterval?
     @Published private(set) var isReady = false
     @Published private(set) var isCapturing = false
+    @Published private(set) var isTorchOn = false
+    @Published private var hasTorch = false
+    @Published private var isChangingTorch = false
     @Published var error: String?
+
+    var canCapture: Bool { isReady && !isCapturing && !isChangingTorch }
+    var canToggleTorch: Bool { hasTorch && canCapture }
 
     let session = AVCaptureSession()
     private let video = AVCaptureVideoDataOutput()
@@ -29,6 +35,7 @@ final class CardScanCamera: NSObject, ObservableObject, AVCaptureVideoDataOutput
     private var viewport = CGSize.zero
     private var orientation: UIInterfaceOrientation = .portrait
     private var configured = false
+    private var cameraDevice: AVCaptureDevice?
     private var lastFrame: TimeInterval = 0
     private var activeRun: Int?
     private var frameGeometryVersion = 0
@@ -74,10 +81,13 @@ final class CardScanCamera: NSObject, ObservableObject, AVCaptureVideoDataOutput
         run += 1
         isReady = false
         isCapturing = false
+        isTorchOn = false
+        isChangingTorch = false
         resetDetection()
         queue.async { [self] in
             activeRun = nil
             pending = nil
+            if cameraDevice?.torchMode == .on { try? setTorch(false) }
             if session.isRunning { session.stopRunning() }
         }
     }
@@ -99,8 +109,29 @@ final class CardScanCamera: NSObject, ObservableObject, AVCaptureVideoDataOutput
         }
     }
 
+    func toggleTorch() {
+        guard canToggleTorch else { return }
+        let enabled = !isTorchOn
+        let currentRun = run
+        isChangingTorch = true
+        resetDetection()
+
+        queue.async { [self] in
+            guard activeRun == currentRun, session.isRunning else {
+                finishTorchChange(enabled, succeeded: false, in: currentRun)
+                return
+            }
+            do {
+                try setTorch(enabled)
+                finishTorchChange(enabled, succeeded: true, in: currentRun)
+            } catch {
+                finishTorchChange(enabled, succeeded: false, in: currentRun)
+            }
+        }
+    }
+
     func capture() {
-        guard isReady, !isCapturing else { return }
+        guard canCapture else { return }
         isCapturing = true
         let previousCorners = anchor
         let currentRun = run
@@ -127,8 +158,10 @@ final class CardScanCamera: NSObject, ObservableObject, AVCaptureVideoDataOutput
                 lastFrame = 0
                 if !session.isRunning { session.startRunning() }
                 let ready = session.isRunning
+                let hasTorch = cameraDevice?.hasTorch == true
                 DispatchQueue.main.async {
                     guard self.wantsCamera, self.run == currentRun else { return }
+                    self.hasTorch = hasTorch
                     self.isReady = ready
                     if !ready { self.error = "The rear camera is unavailable." }
                 }
@@ -160,7 +193,29 @@ final class CardScanCamera: NSObject, ObservableObject, AVCaptureVideoDataOutput
         session.addOutput(video)
         session.addOutput(stills)
         applyOrientation()
+        cameraDevice = device
         configured = true
+    }
+
+    private func setTorch(_ enabled: Bool) throws {
+        let mode: AVCaptureDevice.TorchMode = enabled ? .on : .off
+        guard let cameraDevice, cameraDevice.isTorchModeSupported(mode),
+            !enabled || cameraDevice.isTorchAvailable else { throw CameraError.torchUnavailable }
+        try cameraDevice.lockForConfiguration()
+        defer { cameraDevice.unlockForConfiguration() }
+        cameraDevice.torchMode = mode
+    }
+
+    private func finishTorchChange(_ enabled: Bool, succeeded: Bool, in currentRun: Int) {
+        DispatchQueue.main.async {
+            guard self.wantsCamera, self.run == currentRun else { return }
+            self.isChangingTorch = false
+            if succeeded {
+                self.isTorchOn = enabled
+            } else {
+                self.error = "Couldn’t change the flashlight. Try again."
+            }
+        }
     }
 
     private func applyOrientation() {
@@ -186,7 +241,7 @@ final class CardScanCamera: NSObject, ObservableObject, AVCaptureVideoDataOutput
         let guide = cardScanGuide(in: viewport)
         DispatchQueue.main.async { [weak self] in
             guard let self, self.run == currentRun, self.geometryVersion == version,
-                self.isReady, !self.isCapturing else { return }
+                self.isReady, !self.isCapturing, !self.isChangingTorch else { return }
             self.track(corners, within: guide, at: now)
         }
     }
@@ -268,6 +323,7 @@ final class CardScanCamera: NSObject, ObservableObject, AVCaptureVideoDataOutput
 
     private enum CameraError: Error {
         case unavailable
+        case torchUnavailable
     }
 }
 

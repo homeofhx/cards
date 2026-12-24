@@ -1,5 +1,13 @@
 package hx.cards.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +30,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -47,6 +56,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,31 +77,72 @@ internal fun SearchableTopBar(
     onAbout: () -> Unit,
 ) {
     var showMenu by remember { mutableStateOf(false) }
+    var focusOnOpen by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val field = remember { MutableTransitionState(searching) }
+    field.targetState = searching
 
-    LaunchedEffect(searching) {
-        if (searching) focusRequester.requestFocus()
+    fun closeSearch() {
+        focusOnOpen = false
+        keyboard?.hide()
+        focusManager.clearFocus()
+        onSearchingChange(false)
+    }
+
+    BackHandler(enabled = searching, onBack = ::closeSearch)
+    LaunchedEffect(searching, field.isIdle) {
+        if (field.isIdle) {
+            if (searching && focusOnOpen) {
+                focusOnOpen = false
+                focusRequester.requestFocus()
+                keyboard?.show()
+            } else if (!searching) {
+                onQueryChange("")
+            }
+        }
     }
 
     TopAppBar(
         title = {
-            if (searching) {
-                TextField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    placeholder = { Text("Search $title") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
-                    modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
-                )
-            } else {
-                Text(title, fontWeight = FontWeight.Bold)
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                AnimatedVisibility(
+                    visible = !searching,
+                    enter = fadeIn(tween(100, delayMillis = 130)),
+                    exit = fadeOut(tween(100)),
+                ) {
+                    Text(title, fontWeight = FontWeight.Bold)
+                }
+                AnimatedVisibility(
+                    visibleState = field,
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                    enter = expandHorizontally(tween(240), expandFrom = Alignment.End) +
+                        fadeIn(tween(120, delayMillis = 55)),
+                    exit = shrinkHorizontally(tween(240), shrinkTowards = Alignment.End) +
+                        fadeOut(tween(120, delayMillis = 35)),
+                ) {
+                    TextField(
+                        value = query,
+                        onValueChange = onQueryChange,
+                        placeholder = { Text("Search $title") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+                        modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+                    )
+                }
             }
         },
         actions = {
-            IconButton(onClick = { onSearchingChange(!searching) }) {
+            IconButton(onClick = {
+                if (searching) {
+                    closeSearch()
+                } else {
+                    focusOnOpen = true
+                    onSearchingChange(true)
+                }
+            }) {
                 Icon(
                     imageVector = if (searching) Icons.Default.Close else Icons.Default.Search,
                     contentDescription = if (searching) "Close search" else "Search $title",
@@ -114,7 +165,7 @@ internal fun SearchableTopBar(
 @Composable
 private fun MenuItem(label: String, action: () -> Unit, dismiss: () -> Unit) {
     DropdownMenuItem(
-        text = { Text(label) },
+        text = { Text(label, fontWeight = FontWeight.Normal) },
         onClick = {
             dismiss()
             action()
@@ -128,18 +179,21 @@ internal fun LibraryItemTile(
     imagePath: String?,
     placeholder: String,
     actionDescription: String,
+    deleteConfirmation: String,
     onClick: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    imageModifier: Modifier = Modifier,
 ) {
     var showMenu by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
 
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
     ) {
         Column {
-            ImageOrPlaceholder(imagePath, placeholder, 150)
+            ImageOrPlaceholder(imagePath, placeholder, 150, modifier = imageModifier)
             Row(
                 modifier = Modifier.fillMaxWidth().padding(start = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -157,11 +211,32 @@ internal fun LibraryItemTile(
                     }
                     DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                         MenuItem("Edit", onEdit) { showMenu = false }
-                        MenuItem("Delete", onDelete) { showMenu = false }
+                        MenuItem("Delete", { confirmDelete = true }) { showMenu = false }
                     }
                 }
             }
         }
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            text = { Text(deleteConfirmation, fontWeight = FontWeight.Normal) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDelete = false
+                        onDelete()
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) { Text("Delete", fontWeight = FontWeight.Normal) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) {
+                    Text("Cancel", fontWeight = FontWeight.Normal)
+                }
+            },
+        )
     }
 }
 
@@ -175,6 +250,7 @@ internal fun <T> SearchResults(
     imagePath: (T) -> String?,
     placeholder: (T) -> String,
     onClick: (T) -> Unit,
+    imageModifier: @Composable (T) -> Modifier = { Modifier },
 ) {
     if (entries.isEmpty()) {
         EmptyState(emptyMessage, modifier)
@@ -191,6 +267,7 @@ internal fun <T> SearchResults(
                 imagePath = imagePath(entry),
                 placeholder = placeholder(entry),
                 onClick = { onClick(entry) },
+                imageModifier = imageModifier(entry),
             )
         }
     }
@@ -202,6 +279,7 @@ private fun SearchResultRow(
     imagePath: String?,
     placeholder: String,
     onClick: () -> Unit,
+    imageModifier: Modifier,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
@@ -211,7 +289,7 @@ private fun SearchResultRow(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SearchThumbnail(imagePath, placeholder)
+            SearchThumbnail(imagePath, placeholder, imageModifier)
             Text(
                 text = name,
                 modifier = Modifier.weight(1f).padding(16.dp),
@@ -224,8 +302,8 @@ private fun SearchResultRow(
 }
 
 @Composable
-private fun SearchThumbnail(imagePath: String?, placeholder: String) {
-    val modifier = Modifier.size(76.dp).clip(RoundedCornerShape(8.dp))
+private fun SearchThumbnail(imagePath: String?, placeholder: String, imageModifier: Modifier) {
+    val modifier = Modifier.size(76.dp).then(imageModifier).clip(RoundedCornerShape(8.dp))
     if (imagePath.isNullOrBlank()) {
         Box(
             modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
@@ -280,11 +358,12 @@ internal fun ImageOrPlaceholder(
     placeholder: String,
     height: Int,
     contentScale: ContentScale = ContentScale.Crop,
+    modifier: Modifier = Modifier,
 ) {
-    val modifier = Modifier.fillMaxWidth().height(height.dp)
+    val imageModifier = Modifier.fillMaxWidth().height(height.dp).then(modifier)
     if (imagePath.isNullOrBlank()) {
         Box(
-            modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
+            modifier = imageModifier.background(MaterialTheme.colorScheme.surfaceVariant),
             contentAlignment = Alignment.Center,
         ) {
             Text(placeholder, style = MaterialTheme.typography.labelLarge)
@@ -293,7 +372,7 @@ internal fun ImageOrPlaceholder(
         AsyncImage(
             model = File(imagePath),
             contentDescription = null,
-            modifier = modifier.clip(RoundedCornerShape(2.dp)),
+            modifier = imageModifier.clip(RoundedCornerShape(2.dp)),
             contentScale = contentScale,
         )
     }

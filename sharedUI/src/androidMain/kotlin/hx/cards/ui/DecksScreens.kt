@@ -32,13 +32,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import hx.cards.model.Card as CardModel
 import hx.cards.model.Deck
+
+private val Deck.coverPath: String?
+    get() = cards.firstOrNull()?.imagePath
+
+@Composable
+private fun Deck.coverImageModifier(): Modifier =
+    if (coverPath.isNullOrBlank()) Modifier else Modifier.deckCoverTransition(id)
 
 @Composable
 fun DecksScreen(
@@ -50,10 +59,12 @@ fun DecksScreen(
     onBackup: () -> Unit,
     onRestore: () -> Unit,
     onAbout: () -> Unit,
+    bottomBar: @Composable () -> Unit,
 ) {
-    var query by remember { mutableStateOf("") }
-    var searching by remember { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var searching by rememberSaveable { mutableStateOf(false) }
     var confirmRestore by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
     val results = remember(decks, query) {
         decks.filter { it.name.contains(query.trim(), ignoreCase = true) }
     }
@@ -65,15 +76,13 @@ fun DecksScreen(
                 query = query,
                 searching = searching,
                 onQueryChange = { query = it },
-                onSearchingChange = { enabled ->
-                    searching = enabled
-                    if (!enabled) query = ""
-                },
+                onSearchingChange = { searching = it },
                 onBackup = onBackup,
                 onRestore = { confirmRestore = true },
                 onAbout = onAbout,
             )
         },
+        bottomBar = bottomBar,
         floatingActionButton = {
             FloatingActionButton(onClick = onAddDeck) {
                 Icon(Icons.Default.Add, contentDescription = "Add Deck")
@@ -87,9 +96,13 @@ fun DecksScreen(
                 modifier = Modifier.padding(padding),
                 key = Deck::id,
                 name = Deck::name,
-                imagePath = { it.cards.firstOrNull()?.imagePath },
-                placeholder = { "NO CARDS" },
-                onClick = onDeckClick,
+                imagePath = Deck::coverPath,
+                placeholder = { if (it.cards.isEmpty()) "NO CARDS" else "NO PHOTO" },
+                onClick = {
+                    focusManager.clearFocus()
+                    onDeckClick(it)
+                },
+                imageModifier = { it.coverImageModifier() },
             )
 
             decks.isEmpty() -> EmptyState("No Decks", Modifier.padding(padding))
@@ -102,12 +115,14 @@ fun DecksScreen(
                 items(decks, key = Deck::id) { deck ->
                     LibraryItemTile(
                         name = deck.name,
-                        imagePath = deck.cards.firstOrNull()?.imagePath,
-                        placeholder = "NO CARDS",
+                        imagePath = deck.coverPath,
+                        placeholder = if (deck.cards.isEmpty()) "NO CARDS" else "NO PHOTO",
                         actionDescription = "Deck actions",
+                        deleteConfirmation = "Do you really want to delete this deck? You can't undo this operation!",
                         onClick = { onDeckClick(deck) },
                         onEdit = { onEdit(deck) },
                         onDelete = { onDelete(deck) },
+                        imageModifier = deck.coverImageModifier(),
                     )
                 }
             }
@@ -131,6 +146,7 @@ fun DeckDetailScreen(
     onBack: () -> Unit,
     onCardClick: (CardModel) -> Unit,
 ) {
+    val coverId = deck.cards.firstOrNull()?.id
     Scaffold(
         topBar = {
             TopAppBar(
@@ -164,12 +180,18 @@ fun DeckDetailScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(deck.cards, key = CardModel::id) { card ->
+                    val coverTransition = if (card.id == coverId) deck.coverImageModifier() else Modifier
                     Card(
                         modifier = Modifier.fillMaxWidth().clickable { onCardClick(card) },
                         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                     ) {
                         Column {
-                            ImageOrPlaceholder(card.imagePath, "NO PHOTO", 120)
+                            ImageOrPlaceholder(
+                                card.imagePath,
+                                "NO PHOTO",
+                                120,
+                                modifier = coverTransition.cardImageTransition(card.id),
+                            )
                             Text(
                                 text = card.name,
                                 modifier = Modifier.padding(8.dp),

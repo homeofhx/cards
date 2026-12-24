@@ -1,5 +1,6 @@
 package hx.cards.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,10 +30,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import hx.cards.model.Card
 
@@ -46,10 +52,12 @@ fun CardsScreen(
     onBackup: () -> Unit,
     onRestore: () -> Unit,
     onAbout: () -> Unit,
+    bottomBar: @Composable () -> Unit,
 ) {
-    var query by remember { mutableStateOf("") }
-    var searching by remember { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var searching by rememberSaveable { mutableStateOf(false) }
     var confirmRestore by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
     val results = remember(cards, query) {
         cards.filter { it.name.contains(query.trim(), ignoreCase = true) }
     }
@@ -61,15 +69,13 @@ fun CardsScreen(
                 query = query,
                 searching = searching,
                 onQueryChange = { query = it },
-                onSearchingChange = { enabled ->
-                    searching = enabled
-                    if (!enabled) query = ""
-                },
+                onSearchingChange = { searching = it },
                 onBackup = onBackup,
                 onRestore = { confirmRestore = true },
                 onAbout = onAbout,
             )
         },
+        bottomBar = bottomBar,
         floatingActionButton = {
             FloatingActionButton(onClick = onAddCard) {
                 Icon(Icons.Default.Add, contentDescription = "Add Card")
@@ -85,7 +91,11 @@ fun CardsScreen(
                 name = Card::name,
                 imagePath = Card::imagePath,
                 placeholder = { "NO PHOTO" },
-                onClick = onCardClick,
+                onClick = {
+                    focusManager.clearFocus()
+                    onCardClick(it)
+                },
+                imageModifier = { Modifier.cardImageTransition(it.id) },
             )
 
             cards.isEmpty() -> EmptyState("No Cards", Modifier.padding(padding))
@@ -101,9 +111,11 @@ fun CardsScreen(
                         imagePath = card.imagePath,
                         placeholder = "NO PHOTO",
                         actionDescription = "Card actions",
+                        deleteConfirmation = "Do you really want to delete this card? You can't undo this operation!",
                         onClick = { onCardClick(card) },
                         onEdit = { onEdit(card) },
                         onDelete = { onDelete(card) },
+                        imageModifier = Modifier.cardImageTransition(card.id),
                     )
                 }
             }
@@ -122,7 +134,7 @@ fun CardsScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CardDetailScreen(card: Card, onBack: () -> Unit) {
+fun CardDetailScreen(card: Card, onBack: () -> Unit, onOpenImage: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
@@ -134,7 +146,20 @@ fun CardDetailScreen(card: Card, onBack: () -> Unit) {
         Column(
             Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()),
         ) {
-            ImageOrPlaceholder(card.imagePath, "NO PHOTO", 300, ContentScale.Fit)
+            val imageAction = if (card.imagePath.isNullOrBlank()) {
+                Modifier
+            } else {
+                Modifier
+                    .semantics { contentDescription = "View full-screen image" }
+                    .clickable(role = Role.Button, onClick = onOpenImage)
+            }
+            ImageOrPlaceholder(
+                card.imagePath,
+                "NO PHOTO",
+                300,
+                ContentScale.Fit,
+                modifier = Modifier.cardImageTransition(card.id).then(imageAction),
+            )
             Column(Modifier.padding(16.dp)) {
                 Text(
                     text = "About this card",
