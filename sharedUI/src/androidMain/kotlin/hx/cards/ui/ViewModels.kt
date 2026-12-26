@@ -17,9 +17,8 @@ class CardsViewModel(private val repository: CardsRepository) : ViewModel() {
         emptyList(),
     )
 
-    fun save(card: Card, onSaved: () -> Unit) = viewModelScope.launch {
-        repository.saveCard(card)
-        onSaved()
+    fun save(card: Card, onSaved: (Long) -> Unit) = viewModelScope.launch {
+        onSaved(repository.saveCard(card))
     }
 
     fun delete(card: Card) = viewModelScope.launch { repository.deleteCard(card) }
@@ -32,9 +31,8 @@ class DecksViewModel(private val repository: CardsRepository) : ViewModel() {
         emptyList(),
     )
 
-    fun save(deck: Deck, onSaved: () -> Unit) = viewModelScope.launch {
-        repository.saveDeck(deck)
-        onSaved()
+    fun save(deck: Deck, onSaved: (Long) -> Unit) = viewModelScope.launch {
+        onSaved(repository.saveDeck(deck))
     }
 
     fun delete(deck: Deck) = viewModelScope.launch { repository.deleteDeck(deck) }

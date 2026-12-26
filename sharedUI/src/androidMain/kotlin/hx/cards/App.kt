@@ -1,32 +1,43 @@
 package hx.cards
 
-import android.os.Build
+import android.content.Context
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Style
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationItemIconPosition
+import androidx.compose.material3.ShortNavigationBar
+import androidx.compose.material3.ShortNavigationBarDefaults
+import androidx.compose.material3.ShortNavigationBarItem
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -41,15 +52,20 @@ import hx.cards.model.Card
 import hx.cards.model.Deck
 import hx.cards.ui.AddCardScreen
 import hx.cards.ui.AddDeckScreen
-import hx.cards.ui.AboutScreen
+import hx.cards.ui.AddEditorIris
+import hx.cards.ui.AppBarHeight
 import hx.cards.ui.CardDetailScreen
 import hx.cards.ui.CardImageViewer
 import hx.cards.ui.CardsScreen
+import hx.cards.ui.CardsTheme
 import hx.cards.ui.CardsViewModel
 import hx.cards.ui.DeckDetailScreen
 import hx.cards.ui.DecksScreen
 import hx.cards.ui.DecksViewModel
+import hx.cards.ui.LibraryAddMotion
 import hx.cards.ui.LibraryImageTransitions
+import hx.cards.ui.LibrarySettings
+import hx.cards.ui.SettingsScreen
 
 private object Routes {
     const val Cards = "cards"
@@ -61,7 +77,7 @@ private object Routes {
     const val AddCard = "add_card"
     const val DeckDetail = "deck_detail/{deckId}"
     const val AddDeck = "add_deck"
-    const val About = "about"
+    const val Settings = "settings"
 
     fun cardDetail(id: Long) = "card_detail/$id"
     fun cardImage(id: Long) = "card_image/$id"
@@ -76,8 +92,12 @@ fun App(
     onClearPickedImage: () -> Unit,
     onBackup: () -> Unit,
     onRestore: () -> Unit,
+    overlay: @Composable () -> Unit = {},
 ) {
-    CardsTheme {
+    val context = LocalContext.current
+    val preferences = remember(context) { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
+    var settings by remember(preferences) { mutableStateOf(LibrarySettings.load(preferences)) }
+    CardsTheme(settings) {
         val navController = rememberNavController()
         val cardsViewModel = viewModel { CardsViewModel(repository) }
         val decksViewModel = viewModel { DecksViewModel(repository) }
@@ -85,6 +105,24 @@ fun App(
         val decks by decksViewModel.decks.collectAsStateWithLifecycle()
         var selectedCard by remember { mutableStateOf<Card?>(null) }
         var selectedDeck by remember { mutableStateOf<Deck?>(null) }
+
+        val cardAdd = remember { LibraryAddMotion() }
+        val deckAdd = remember { LibraryAddMotion() }
+        fun addMotion(route: String?) = when (route) {
+            Routes.AddCard if selectedCard == null -> cardAdd
+            Routes.AddDeck if selectedDeck == null -> deckAdd
+            else -> null
+        }
+
+        val editCard: (Card) -> Unit = {
+            selectedCard = it
+            onClearPickedImage()
+            navController.navigate(Routes.AddCard)
+        }
+        val editDeck: (Deck) -> Unit = {
+            selectedDeck = it
+            navController.navigate(Routes.AddDeck)
+        }
 
         val cardArgument = navArgument(Routes.CardId) { type = NavType.LongType }
         val deckArgument = navArgument(Routes.DeckId) { type = NavType.LongType }
@@ -100,27 +138,37 @@ fun App(
                 navController = navController,
                 startDestination = Routes.Cards,
                 enterTransition = {
-                    if (targetState.destination.route.hasArtworkTransition()) fadeIn(tween(150, delayMillis = 145))
+                    if (addMotion(targetState.destination.route) != null) EnterTransition.None
+                    else if (targetState.destination.route.hasArtworkTransition()) fadeIn(tween(150, delayMillis = 145))
                     else DefaultNavTransitions.enterTransition(this)
                 },
                 exitTransition = {
-                    if (targetState.destination.route.hasArtworkTransition()) fadeOut(tween(185))
+                    if (addMotion(targetState.destination.route) != null) ExitTransition.KeepUntilTransitionsFinished
+                    else if (targetState.destination.route.hasArtworkTransition()) fadeOut(tween(185))
                     else DefaultNavTransitions.exitTransition(this)
                 },
                 popEnterTransition = {
-                    if (initialState.destination.route.hasArtworkTransition()) artworkPopEnter
+                    val add = addMotion(initialState.destination.route)
+                    if (add != null && add.addedId == null) EnterTransition.None
+                    else if (add != null) fadeIn(tween(110, delayMillis = 75))
+                    else if (initialState.destination.route.hasArtworkTransition()) artworkPopEnter
                     else DefaultNavTransitions.enterTransition(this)
                 },
                 popExitTransition = {
-                    if (initialState.destination.route.hasArtworkTransition()) artworkPopExit
+                    val add = addMotion(initialState.destination.route)
+                    if (add != null && add.addedId == null) ExitTransition.KeepUntilTransitionsFinished
+                    else if (add != null) fadeOut(tween(160))
+                    else if (initialState.destination.route.hasArtworkTransition()) artworkPopExit
                     else DefaultNavTransitions.exitTransition(this)
                 },
                 predictivePopEnterTransition = { edge ->
-                    if (initialState.destination.route.hasArtworkTransition()) artworkPopEnter
+                    if (addMotion(initialState.destination.route) != null) EnterTransition.None
+                    else if (initialState.destination.route.hasArtworkTransition()) artworkPopEnter
                     else DefaultNavTransitions.predictivePopEnterTransition(this, edge)
                 },
                 predictivePopExitTransition = { edge ->
-                    if (initialState.destination.route.hasArtworkTransition()) artworkPopExit
+                    if (addMotion(initialState.destination.route) != null) ExitTransition.KeepUntilTransitionsFinished
+                    else if (initialState.destination.route.hasArtworkTransition()) artworkPopExit
                     else DefaultNavTransitions.predictivePopExitTransition(this, edge)
                 },
             ) {
@@ -128,21 +176,24 @@ fun App(
                     LibraryImageTransitions(shared, this) {
                         CardsScreen(
                             cards = cards,
+                            addMotion = cardAdd,
                             onAddCard = {
                                 selectedCard = null
                                 onClearPickedImage()
                                 navController.navigate(Routes.AddCard)
                             },
-                            onCardClick = openCard,
-                            onEdit = {
-                                selectedCard = it
-                                onClearPickedImage()
-                                navController.navigate(Routes.AddCard)
+                            onCardClick = { card ->
+                                if (settings.fullscreenFirst && !card.imagePath.isNullOrBlank()) {
+                                    navController.navigate(Routes.cardImage(card.id)) { launchSingleTop = true }
+                                } else {
+                                    openCard(card)
+                                }
                             },
+                            onEdit = editCard,
                             onDelete = cardsViewModel::delete,
                             onBackup = onBackup,
                             onRestore = onRestore,
-                            onAbout = { navController.navigate(Routes.About) },
+                            onSettings = { navController.navigate(Routes.Settings) },
                             bottomBar = { LibraryNavigation(Routes.Cards, navController::navigateRoot) },
                         )
                     }
@@ -151,6 +202,7 @@ fun App(
                     LibraryImageTransitions(shared, this) {
                         DecksScreen(
                             decks = decks,
+                            addMotion = deckAdd,
                             onAddDeck = {
                                 selectedDeck = null
                                 navController.navigate(Routes.AddDeck)
@@ -158,14 +210,11 @@ fun App(
                             onDeckClick = {
                                 navController.navigate(Routes.deckDetail(it.id)) { launchSingleTop = true }
                             },
-                            onEdit = {
-                                selectedDeck = it
-                                navController.navigate(Routes.AddDeck)
-                            },
+                            onEdit = editDeck,
                             onDelete = decksViewModel::delete,
                             onBackup = onBackup,
                             onRestore = onRestore,
-                            onAbout = { navController.navigate(Routes.About) },
+                            onSettings = { navController.navigate(Routes.Settings) },
                             bottomBar = { LibraryNavigation(Routes.Decks, navController::navigateRoot) },
                         )
                     }
@@ -176,6 +225,7 @@ fun App(
                         LibraryImageTransitions(shared, this) {
                             CardDetailScreen(
                                 card = card,
+                                onEdit = { editCard(card) },
                                 onBack = navController::popBackStack,
                                 onOpenImage = {
                                     navController.navigate(Routes.cardImage(card.id)) { launchSingleTop = true }
@@ -189,23 +239,38 @@ fun App(
                     val path = card?.imagePath
                     if (card != null && !path.isNullOrBlank()) {
                         LibraryImageTransitions(shared, this) {
-                            CardImageViewer(card.id, card.name, path, onClose = navController::popBackStack)
+                            val fromCards = remember(entry) {
+                                navController.previousBackStackEntry?.destination?.route == Routes.Cards
+                            }
+                            val showDetails: () -> Unit = {
+                                navController.navigate(Routes.cardDetail(card.id)) {
+                                    popUpTo(Routes.CardImage) { inclusive = true }
+                                }
+                            }
+                            CardImageViewer(
+                                card.id, card.name, path,
+                                onClose = navController::popBackStack,
+                                onShowDetails = showDetails.takeIf { fromCards },
+                            )
                         }
                     }
                 }
                 composable(Routes.AddCard) {
-                    AddCardScreen(
-                        cardToEdit = selectedCard,
-                        pickedImagePath = pickedImagePath,
-                        onPickImage = onPickImage,
-                        onBack = navController::popBackStack,
-                        onSave = { card ->
-                            cardsViewModel.save(card) {
-                                onClearPickedImage()
-                                navController.popBackStack()
-                            }
-                        },
-                    )
+                    AddEditorIris(addMotion(Routes.AddCard)) {
+                        AddCardScreen(
+                            cardToEdit = selectedCard,
+                            pickedImagePath = pickedImagePath,
+                            onPickImage = onPickImage,
+                            onBack = navController::popBackStack,
+                            onSave = { card ->
+                                cardsViewModel.save(card) { savedId ->
+                                    if (card.id == 0L) cardAdd.addedId = savedId
+                                    onClearPickedImage()
+                                    navController.popBackStack()
+                                }
+                            },
+                        )
+                    }
                 }
                 composable(Routes.DeckDetail, arguments = listOf(deckArgument)) { entry ->
                     val deck = decks.find { it.id == entry.arguments?.getLong(Routes.DeckId) }
@@ -213,6 +278,7 @@ fun App(
                         LibraryImageTransitions(shared, this) {
                             DeckDetailScreen(
                                 deck = deck,
+                                onEdit = { editDeck(deck) },
                                 onBack = navController::popBackStack,
                                 onCardClick = { card ->
                                     if (entry.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) openCard(card)
@@ -222,20 +288,29 @@ fun App(
                     }
                 }
                 composable(Routes.AddDeck) {
-                    AddDeckScreen(
-                        deckToEdit = selectedDeck,
-                        allCards = cards,
-                        onBack = navController::popBackStack,
-                        onSave = { deck ->
-                            decksViewModel.save(deck) { navController.popBackStack() }
-                        },
-                    )
+                    AddEditorIris(addMotion(Routes.AddDeck)) {
+                        AddDeckScreen(
+                            deckToEdit = selectedDeck,
+                            allCards = cards,
+                            onBack = navController::popBackStack,
+                            onSave = { deck ->
+                                decksViewModel.save(deck) { savedId ->
+                                    if (deck.id == 0L) deckAdd.addedId = savedId
+                                    navController.popBackStack()
+                                }
+                            },
+                        )
+                    }
                 }
-                composable(Routes.About) {
-                    AboutScreen(onBack = navController::popBackStack)
+                composable(Routes.Settings) {
+                    SettingsScreen(onBack = navController::popBackStack) { updated ->
+                        settings = updated
+                        updated.save(preferences)
+                    }
                 }
             }
         }
+        overlay()
     }
 }
 
@@ -244,19 +319,33 @@ private fun String?.hasArtworkTransition() =
 
 @Composable
 private fun LibraryNavigation(route: String, onNavigate: (String) -> Unit) {
-    NavigationBar {
-        NavigationBarItem(
-            selected = route == Routes.Cards,
-            onClick = { onNavigate(Routes.Cards) },
-            icon = { Icon(Icons.Default.Style, contentDescription = "Cards") },
-            label = { Text("Cards") },
-        )
-        NavigationBarItem(
-            selected = route == Routes.Decks,
-            onClick = { onNavigate(Routes.Decks) },
-            icon = { Icon(Icons.Default.Layers, contentDescription = "Decks") },
-            label = { Text("Decks") },
-        )
+    Box(
+        Modifier.fillMaxWidth()
+            .windowInsetsPadding(ShortNavigationBarDefaults.windowInsets)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        val extraWidth = 80.dp * (LocalDensity.current.fontScale - 1f).coerceAtLeast(0f)
+        ShortNavigationBar(
+            modifier = Modifier.widthIn(max = 240.dp + extraWidth).height(AppBarHeight)
+                .shadow(6.dp, CircleShape),
+            windowInsets = WindowInsets(),
+        ) {
+            ShortNavigationBarItem(
+                selected = route == Routes.Cards,
+                iconPosition = NavigationItemIconPosition.Start,
+                onClick = { onNavigate(Routes.Cards) },
+                icon = { Icon(Icons.Default.Style, contentDescription = "Cards") },
+                label = { Text("Cards") },
+            )
+            ShortNavigationBarItem(
+                selected = route == Routes.Decks,
+                iconPosition = NavigationItemIconPosition.Start,
+                onClick = { onNavigate(Routes.Decks) },
+                icon = { Icon(Icons.Default.Layers, contentDescription = "Decks") },
+                label = { Text("Decks") },
+            )
+        }
     }
 }
 
@@ -266,17 +355,4 @@ private fun androidx.navigation.NavHostController.navigateRoot(route: String) {
         launchSingleTop = true
         restoreState = true
     }
-}
-
-@Composable
-private fun CardsTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    val context = LocalContext.current
-    val colors = when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && dark -> dynamicDarkColorScheme(context)
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> dynamicLightColorScheme(context)
-        dark -> darkColorScheme()
-        else -> lightColorScheme()
-    }
-    MaterialTheme(colorScheme = colors, content = content)
 }

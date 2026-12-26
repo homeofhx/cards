@@ -35,8 +35,8 @@ class CardsStore(
         name: String,
         note: String,
         imagePath: String?,
-        onComplete: (String?) -> Unit,
-    ) = launch(onComplete) { repository.saveCard(Card(id, name, note, imagePath)) }
+        onComplete: (Long, String?) -> Unit,
+    ) = save(id, onComplete) { repository.saveCard(Card(id, name, note, imagePath)) }
 
     fun deleteCard(card: Card, onComplete: (String?) -> Unit) =
         launch(onComplete) { repository.deleteCard(card) }
@@ -46,8 +46,8 @@ class CardsStore(
         name: String,
         description: String,
         cards: List<Card>,
-        onComplete: (String?) -> Unit,
-    ) = launch(onComplete) { repository.saveDeck(Deck(id, name, description, cards)) }
+        onComplete: (Long, String?) -> Unit,
+    ) = save(id, onComplete) { repository.saveDeck(Deck(id, name, description, cards)) }
 
     fun deleteDeck(deck: Deck, onComplete: (String?) -> Unit) =
         launch(onComplete) { repository.deleteDeck(deck) }
@@ -67,6 +67,15 @@ class CardsStore(
         }
 
     fun close() = scope.cancel()
+
+    private fun save(id: Long, onComplete: (Long, String?) -> Unit, block: suspend () -> Long) {
+        scope.launch {
+            runCatching { block() }.fold(
+                onSuccess = { savedId -> onComplete(if (id == 0L) savedId else id, null) },
+                onFailure = { onComplete(0L, it.message ?: "Save failed") },
+            )
+        }
+    }
 
     private fun launch(onComplete: (String?) -> Unit, block: suspend () -> Unit) {
         scope.launch {

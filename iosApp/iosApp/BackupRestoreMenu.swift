@@ -27,8 +27,36 @@ private struct CardsDataDocument: FileDocument {
     }
 }
 
-struct BackupRestoreMenu: View {
+extension View {
+    func libraryMenu() -> some View {
+        modifier(LibraryMenu())
+    }
+}
+
+private struct LibraryMenu: ViewModifier {
+    @State private var showingSettings = false
+    @Environment(\.showLibraryPopup) private var showPopup
+
+    func body(content: Content) -> some View {
+        content
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    BackupRestoreMenu(
+                        onSettings: { showingSettings = true },
+                        onAbout: { showPopup(.about) }
+                    )
+                }
+            }
+            .background {
+                NavigationLink(destination: SettingsScreen(), isActive: $showingSettings) { EmptyView() }
+                    .hidden()
+            }
+    }
+}
+
+private struct BackupRestoreMenu: View {
     @EnvironmentObject private var model: CardsAppModel
+    let onSettings: () -> Void
     let onAbout: () -> Void
     @State private var document = CardsDataDocument()
     @State private var showingExporter = false
@@ -45,6 +73,9 @@ struct BackupRestoreMenu: View {
                 confirmingRestore = true
             } label: {
                 Label("Restore", systemImage: "square.and.arrow.down")
+            }
+            Button(action: onSettings) {
+                Label("Settings", systemImage: "gearshape")
             }
             Button(action: onAbout) {
                 Label("About", systemImage: "info.circle")

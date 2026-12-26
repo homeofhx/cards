@@ -9,22 +9,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -43,7 +36,8 @@ import androidx.compose.ui.unit.dp
 import hx.cards.model.Card
 
 @Composable
-fun CardsScreen(
+internal fun CardsScreen(
+    addMotion: LibraryAddMotion,
     cards: List<Card>,
     onAddCard: () -> Unit,
     onCardClick: (Card) -> Unit,
@@ -51,10 +45,12 @@ fun CardsScreen(
     onDelete: (Card) -> Unit,
     onBackup: () -> Unit,
     onRestore: () -> Unit,
-    onAbout: () -> Unit,
+    onSettings: () -> Unit,
     bottomBar: @Composable () -> Unit,
 ) {
-    var query by rememberSaveable { mutableStateOf("") }
+    val settings = LocalLibrarySettings.current
+    val searchField = rememberTextFieldState()
+    val query = searchField.text.toString()
     var searching by rememberSaveable { mutableStateOf(false) }
     var confirmRestore by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
@@ -62,31 +58,36 @@ fun CardsScreen(
         cards.filter { it.name.contains(query.trim(), ignoreCase = true) }
     }
 
-    Scaffold(
+    LaunchedEffect(addMotion.addedId) {
+        if (addMotion.addedId != null) {
+            searchField.clearText()
+            searching = false
+        }
+    }
+
+    LibraryScaffold(
+        itemCount = results.size,
         topBar = {
             SearchableTopBar(
                 title = "Cards",
-                query = query,
+                searchField = searchField,
                 searching = searching,
-                onQueryChange = { query = it },
                 onSearchingChange = { searching = it },
                 onBackup = onBackup,
                 onRestore = { confirmRestore = true },
-                onAbout = onAbout,
+                onSettings = onSettings,
             )
         },
         bottomBar = bottomBar,
         floatingActionButton = {
-            FloatingActionButton(onClick = onAddCard) {
-                Icon(Icons.Default.Add, contentDescription = "Add Card")
-            }
+            LibraryAddButton(addMotion, "Add Card", onAddCard)
         },
-    ) { padding ->
+    ) { listPadding, onMenuVisibilityChange ->
         when {
             query.isNotBlank() -> SearchResults(
                 entries = results,
                 emptyMessage = "No cards found",
-                modifier = Modifier.padding(padding),
+                contentPadding = listPadding,
                 key = Card::id,
                 name = Card::name,
                 imagePath = Card::imagePath,
@@ -98,26 +99,29 @@ fun CardsScreen(
                 imageModifier = { Modifier.cardImageTransition(it.id) },
             )
 
-            cards.isEmpty() -> EmptyState("No Cards", Modifier.padding(padding))
-            else -> LazyVerticalGrid(
-                columns = GridCells.Adaptive(150.dp),
-                modifier = Modifier.fillMaxSize().padding(padding).padding(8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(cards, key = Card::id) { card ->
-                    LibraryItemTile(
-                        name = card.name,
-                        imagePath = card.imagePath,
-                        placeholder = "NO PHOTO",
-                        actionDescription = "Card actions",
-                        deleteConfirmation = "Do you really want to delete this card? You can't undo this operation!",
-                        onClick = { onCardClick(card) },
-                        onEdit = { onEdit(card) },
-                        onDelete = { onDelete(card) },
-                        imageModifier = Modifier.cardImageTransition(card.id),
-                    )
-                }
+            cards.isEmpty() -> EmptyState("No Cards", Modifier)
+            else -> LibraryGrid(
+                addMotion = addMotion,
+                entries = cards,
+                id = Card::id,
+                imagePath = Card::imagePath,
+                imageOnly = settings.hideCardName,
+                modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                contentPadding = listPadding,
+            ) { card, ratio ->
+                LibraryItemTile(
+                    onMenuVisibilityChange = onMenuVisibilityChange,
+                    name = card.name,
+                    imageRatio = ratio,
+                    imagePath = card.imagePath,
+                    placeholder = "NO PHOTO",
+                    actionDescription = "Card actions",
+                    deleteConfirmation = "Do you really want to delete this card? You can't undo this operation!",
+                    onClick = { onCardClick(card) },
+                    onEdit = { onEdit(card) },
+                    onDelete = { onDelete(card) },
+                    imageModifier = Modifier.cardImageTransition(card.id),
+                )
             }
         }
     }
@@ -132,16 +136,11 @@ fun CardsScreen(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CardDetailScreen(card: Card, onBack: () -> Unit, onOpenImage: () -> Unit) {
+fun CardDetailScreen(card: Card, onBack: () -> Unit, onEdit: () -> Unit, onOpenImage: () -> Unit) {
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(card.name) },
-                navigationIcon = { BackButton(onBack) },
-            )
-        },
+        modifier = Modifier.systemNavigationBarBackground(),
+        topBar = { BackTopBar(card.name, onBack, onEdit, "Edit Card") },
     ) { padding ->
         Column(
             Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()),
@@ -173,7 +172,6 @@ fun CardDetailScreen(card: Card, onBack: () -> Unit, onOpenImage: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddCardScreen(
     cardToEdit: Card?,
@@ -191,19 +189,17 @@ fun AddCardScreen(
     }
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(if (cardToEdit == null) "Add Card" else "Edit Card") },
-                navigationIcon = { BackButton(onBack) },
-            )
-        },
+        modifier = Modifier.systemNavigationBarBackground(),
+        topBar = { BackTopBar(if (cardToEdit == null) "Add Card" else "Edit Card", onBack) },
     ) { padding ->
         Column(
             modifier = Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            ImageOrPlaceholder(currentImagePath, "NO PHOTO", 200, ContentScale.Fit)
+            if (!currentImagePath.isNullOrBlank()) {
+                ImageOrPlaceholder(currentImagePath, "NO PHOTO", 200, ContentScale.Fit)
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { onPickImage(true) }) { Text("Scan Card") }
                 Button(onClick = { onPickImage(false) }) { Text("Open Gallery") }

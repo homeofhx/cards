@@ -10,6 +10,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.animateZoomBy
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
@@ -25,11 +27,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -48,11 +50,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import java.io.File
+import kotlin.math.abs
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -94,19 +101,30 @@ private fun Modifier.libraryImageTransition(key: String): Modifier {
 }
 
 @Composable
-internal fun CardImageViewer(cardId: Long, name: String, path: String, onClose: () -> Unit) {
+internal fun CardImageViewer(
+    cardId: Long,
+    name: String,
+    path: String,
+    onClose: () -> Unit,
+    onShowDetails: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
     val window = LocalActivity.current?.window
-    DisposableEffect(window) {
-        val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
-        val lightStatus = controller?.isAppearanceLightStatusBars
-        val lightNavigation = controller?.isAppearanceLightNavigationBars
-        controller?.isAppearanceLightStatusBars = false
-        controller?.isAppearanceLightNavigationBars = false
-        onDispose {
-            if (controller != null && lightStatus != null && lightNavigation != null) {
+    if (window != null) {
+        LifecycleResumeEffect(window) {
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            val behavior = controller.systemBarsBehavior
+            val lightStatus = controller.isAppearanceLightStatusBars
+            val lightNavigation = controller.isAppearanceLightNavigationBars
+            controller.isAppearanceLightStatusBars = false
+            controller.isAppearanceLightNavigationBars = false
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+            onPauseOrDispose {
+                controller.systemBarsBehavior = behavior
                 controller.isAppearanceLightStatusBars = lightStatus
                 controller.isAppearanceLightNavigationBars = lightNavigation
+                controller.show(WindowInsetsCompat.Type.systemBars())
             }
         }
     }
@@ -120,6 +138,7 @@ internal fun CardImageViewer(cardId: Long, name: String, path: String, onClose: 
     var scale by remember { mutableStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     var closing by remember { mutableStateOf(false) }
+    val showDetails by rememberUpdatedState(onShowDetails)
 
     val transform = rememberTransformableState { centroid, zoom, pan, _ ->
         val nextScale = (scale * zoom).coerceIn(1f, 5f)
@@ -145,17 +164,19 @@ internal fun CardImageViewer(cardId: Long, name: String, path: String, onClose: 
         }
     }
 
-    fun close() {
+    fun leave(destination: () -> Unit) {
         if (closing) return
         closing = true
         coroutineScope.launch {
             try {
                 if (scale > 1f) transform.animateZoomBy(1f / scale, tween(140))
             } finally {
-                if (isActive) onClose()
+                if (isActive) destination()
             }
         }
     }
+
+    fun close() = leave(onClose)
 
     BackHandler(onBack = ::close)
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -169,13 +190,47 @@ internal fun CardImageViewer(cardId: Long, name: String, path: String, onClose: 
                 .clipToBounds()
                 .transformable(transform, canPan = { scale > 1f }, enabled = !closing)
                 .pointerInput(transform) {
-                    detectTapGestures(onDoubleTap = { toggleZoom(it) })
+                    detectTapGestures(
+                        onDoubleTap = { toggleZoom(it) },
+                        onTap = { close() },
+                    )
+                }
+                .pointerInput(onShowDetails != null) {
+                    val threshold = 64.dp.toPx()
+                    if (showDetails == null) return@pointerInput
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        if (scale > 1f || closing) return@awaitEachGesture
+                        var dragging = false
+                        while (true) {
+                            // Leave multi-touch and zoomed panning to transformable.
+                            val change = awaitPointerEvent().changes.singleOrNull() ?: break
+                            if (change.isConsumed || change.id != down.id || scale > 1f) break
+                            val delta = change.position - down.position
+                            if (!change.pressed) {
+                                if (dragging && -delta.y >= threshold && -delta.y > abs(delta.x)) {
+                                    showDetails?.let(::leave)
+                                }
+                                break
+                            }
+                            if (delta.getDistance() > viewConfiguration.touchSlop) dragging = true
+                            if (dragging) change.consume()
+                        }
+                    }
                 }
                 .semantics {
-                    customActions = listOf(CustomAccessibilityAction("Toggle zoom") {
-                        toggleZoom()
-                        true
-                    })
+                    customActions = buildList {
+                        add(CustomAccessibilityAction("Toggle zoom") {
+                            toggleZoom()
+                            true
+                        })
+                        showDetails?.let { details ->
+                            add(CustomAccessibilityAction("Show card details") {
+                                leave(details)
+                                true
+                            })
+                        }
+                    }
                 },
         ) {
             AsyncImage(

@@ -2,11 +2,12 @@ package hx.cards
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -72,11 +73,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        // The app draws the optional navigation bar background together with each screen.
+        enableEdgeToEdge(navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            window.isNavigationBarContrastEnforced = false
-        }
         val repository = RoomCardsRepository(createCardsDatabase(applicationContext))
         backupManager = BackupManager(repository, AndroidBackupMediaStore(applicationContext))
 
@@ -92,15 +91,16 @@ class MainActivity : ComponentActivity() {
                         arrayOf(BACKUP_MIME_TYPE, "application/json", "application/octet-stream"),
                     )
                 },
-            )
-            if (showingScanner) {
-                CardScanner(
-                    onCancel = { showingScanner = false },
-                    onConfirm = { path ->
-                        pickedImagePath = path
-                        showingScanner = false
-                    },
-                )
+            ) {
+                if (showingScanner) {
+                    CardScanner(
+                        onCancel = { showingScanner = false },
+                        onConfirm = { path ->
+                            pickedImagePath = path
+                            showingScanner = false
+                        },
+                    )
+                }
             }
         }
     }

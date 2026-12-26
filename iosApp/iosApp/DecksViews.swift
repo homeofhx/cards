@@ -5,17 +5,16 @@ import SharedLogic
 struct DecksScreen: View {
     @EnvironmentObject private var model: CardsAppModel
     @State private var showingEditor = false
-    @State private var showingAbout = false
+    private var settings = LibrarySettings()
     @State private var deckToEdit: Deck?
     @State private var deckToDelete: Deck?
     @State private var searchText = ""
-    private let columns = [
-        GridItem(.flexible(), spacing: 12),
-        GridItem(.flexible()),
-    ]
+    @State private var barsHidden = false
+    @State private var addition: LibraryAddition?
 
     private var searchResults: [Deck] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return model.decks }
         return model.decks.filter { $0.name.localizedCaseInsensitiveContains(query) }
     }
 
@@ -23,6 +22,7 @@ struct DecksScreen: View {
         Group {
             if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 SearchResultsList(
+                    barsHidden: $barsHidden,
                     entries: searchResults.map(LibraryItem.deck),
                     emptyMessage: "No decks found"
                 )
@@ -31,33 +31,26 @@ struct DecksScreen: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView {
-                    LazyVGrid(columns: columns, spacing: 12) {
-                        ForEach(model.decks, id: \.id) { deck in
-                            LibraryDetailLink(item: .deck(deck)) {
-                                LibraryTile(
-                                    name: deck.name,
-                                    imagePath: deck.cards.first?.imagePath,
-                                    placeholder: deck.cards.isEmpty ? "NO CARDS" : "NO PHOTO"
-                                )
-                            }
-                            .contextMenu {
-                                Button {
-                                    deckToEdit = deck
-                                    showingEditor = true
-                                } label: {
-                                    Label("Edit", systemImage: "pencil")
-                                }
-                                Button(role: .destructive) {
-                                    deckToDelete = deck
-                                } label: {
-                                    Label("Delete", systemImage: "trash")
-                                }
-                            }
-                        }
+                LibraryScrollView(barsHidden: $barsHidden, adding: addition != nil) {
+                    LibraryGrid(
+                        entries: model.decks, id: \.id, item: LibraryItem.deck,
+                        columns: settings.density.columnCount,
+                        imageHeight: settings.hideDeckName ? nil : settings.density.imageHeight,
+                        addition: $addition
+                    ) { deck, photo in
+                        LibraryTile(
+                            item: .deck(deck),
+                            photo: photo,
+                            onEdit: {
+                                deckToEdit = deck
+                                showingEditor = true
+                            },
+                            onDelete: { deckToDelete = deck }
+                        )
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
+                    .padding(.bottom, barsHidden ? 0 : 72)
                 }
             }
         }
@@ -67,28 +60,20 @@ struct DecksScreen: View {
             onDelete: model.delete
         )
         .navigationTitle("Decks")
-        .librarySearch(text: $searchText, prompt: "Search decks")
-        .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                BackupRestoreMenu {
-                    showingAbout = true
-                }
-            }
-        }
-        .background {
-            NavigationLink(
-                destination: AboutScreen(),
-                isActive: $showingAbout,
-                label: { EmptyView() }
-            )
-            .hidden()
-        }
+        .librarySearch(text: $searchText, prompt: "Search decks", barsHidden: barsHidden)
+        .libraryBackground()
+        .libraryMenu()
+        .libraryBarsHidden(barsHidden)
+        .onChange(of: searchResults.count) { _ in barsHidden = false }
         .overlay(alignment: .bottomTrailing) {
-            FloatingAddButton(accessibilityLabel: "Add Deck") {
-                deckToEdit = nil
-                showingEditor = true
+            if !barsHidden {
+                FloatingAddButton(kind: .deck) { saved in
+                    searchText = ""
+                    barsHidden = false
+                    addition = saved
+                }
+                .padding()
             }
-            .padding()
         }
         .sheet(isPresented: $showingEditor) {
             NavigationView {
@@ -100,16 +85,17 @@ struct DecksScreen: View {
 }
 
 struct DeckDetailScreen: View {
+    @Environment(\.libraryTheme) private var theme
     let deck: Deck
     let coverAnchor: CardPhotoAnchor
     let artworkOpacity: Double
     let chromeOpacity: Double
     let onBack: () -> Void
-    private let columns = [GridItem(.adaptive(minimum: 120), spacing: 10)]
+    var settings = LibrarySettings()
 
     var body: some View {
         VStack(spacing: 0) {
-            LibraryDetailBar(title: deck.name, onBack: onBack)
+            LibraryDetailBar(item: .deck(deck), onBack: onBack)
                 .opacity(chromeOpacity)
 
             ScrollView {
@@ -123,14 +109,17 @@ struct DeckDetailScreen: View {
                         }
                         .opacity(chromeOpacity)
                     }
-                    Text(deck.cards.isEmpty ? "No cards in this deck" : "Cards in this deck")
+                    Text(deck.cards.count == 1 ? "1 card in this deck" : "\(deck.cards.count) cards in this deck")
                         .font(.headline)
                         .foregroundStyle(.tint)
                         .opacity(chromeOpacity)
-                    LazyVGrid(columns: columns, spacing: 10) {
-                        ForEach(deck.cards, id: \.id) { card in
-                            cardTile(card, isCover: card.id == deck.cards.first?.id)
-                        }
+                    LibraryGrid(
+                        entries: deck.cards, id: \.id, item: LibraryItem.card,
+                        columns: settings.density.columnCount,
+                        imageHeight: settings.hideCardName ? nil : (settings.density == .normal ? 120 : settings.density.imageHeight),
+                        spacing: 10
+                    ) { card, photo in
+                        cardTile(card, photo: photo, isCover: card.id == deck.cards.first?.id)
                     }
                 }
                 .padding()
@@ -138,23 +127,25 @@ struct DeckDetailScreen: View {
         }
     }
 
-    private func cardTile(_ card: Card, isCover: Bool) -> some View {
+    private func cardTile(_ card: Card, photo: LocalImage, isCover: Bool) -> some View {
         LibraryDetailLink(item: .card(card)) {
             VStack(alignment: .leading, spacing: 0) {
-                LocalImage(path: card.imagePath, placeholder: "NO PHOTO", height: 120, contentMode: .fill)
+                photo
                     .cardSourcePhoto()
                     .background {
                         if isCover { CardPhotoAnchorView(anchor: coverAnchor) }
                     }
                     .opacity(isCover ? artworkOpacity : chromeOpacity)
-                Text(card.name)
-                    .font(.subheadline)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .padding(8)
-                    .opacity(chromeOpacity)
+                if !settings.hideCardName {
+                    Text(card.name)
+                        .font(.subheadline)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .padding(8)
+                        .opacity(chromeOpacity)
+                }
             }
-            .background(Color(uiColor: .secondarySystemBackground).opacity(chromeOpacity))
+            .background(theme.panel.opacity(chromeOpacity))
             .clipShape(RoundedRectangle(cornerRadius: 10))
         }
     }
@@ -164,16 +155,22 @@ struct DeckEditorScreen: View {
     @EnvironmentObject private var model: CardsAppModel
     @Environment(\.dismiss) private var dismiss
     private let deck: Deck?
+    private let finishAdd: ((Int64?) -> Void)?
     @State private var name: String
     @State private var description: String
     @State private var selectedIds: Set<Int64>
     private let columns = [GridItem(.adaptive(minimum: 100), spacing: 8)]
 
-    init(deck: Deck?) {
+    init(deck: Deck?, finishAdd: ((Int64?) -> Void)? = nil) {
+        self.finishAdd = finishAdd
         self.deck = deck
         _name = State(initialValue: deck?.name ?? "")
         _description = State(initialValue: deck?.description_ ?? "")
         _selectedIds = State(initialValue: Set(deck?.cards.map(\.id) ?? []))
+    }
+
+    private func finish(_ id: Int64?) {
+        if let finishAdd { finishAdd(id) } else { dismiss() }
     }
 
     var body: some View {
@@ -201,7 +198,7 @@ struct DeckEditorScreen: View {
                     name: name.trimmingCharacters(in: .whitespacesAndNewlines),
                     description: description.trimmingCharacters(in: .whitespacesAndNewlines),
                     cards: model.cards.filter { selectedIds.contains($0.id) },
-                    completion: dismiss.callAsFunction
+                    completion: { finish($0) }
                 )
             }
             .buttonStyle(.borderedProminent)
@@ -209,11 +206,12 @@ struct DeckEditorScreen: View {
             .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .padding()
+        .libraryBackground()
         .navigationTitle(deck == nil ? "Add Deck" : "Edit Deck")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button("Cancel") { dismiss() }
+                Button("Cancel") { finish(nil) }
             }
         }
     }
@@ -228,6 +226,7 @@ struct DeckEditorScreen: View {
 }
 
 private struct SelectableCardTile: View {
+    @Environment(\.libraryTheme) private var theme
     let card: Card
     let selected: Bool
     let onToggle: () -> Void
@@ -247,7 +246,7 @@ private struct SelectableCardTile: View {
                 .padding(6)
             }
             .foregroundStyle(.primary)
-            .background(selected ? Color.accentColor.opacity(0.2) : Color(uiColor: .secondarySystemBackground))
+            .background(selected ? Color.accentColor.opacity(0.2) : theme.panel)
             .clipShape(RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)

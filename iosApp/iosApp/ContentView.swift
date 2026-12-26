@@ -35,10 +35,10 @@ final class CardsAppModel: ObservableObject {
         name: String,
         note: String,
         imagePath: String?,
-        completion: @escaping () -> Void
+        completion: @escaping (Int64) -> Void
     ) {
-        store.saveCard(id: id, name: name, note: note, imagePath: imagePath) { [weak self] error in
-            self?.handle(error, onSuccess: completion)
+        store.saveCard(id: id, name: name, note: note, imagePath: imagePath) { [weak self] savedId, error in
+            self?.handle(error) { completion(savedId.int64Value) }
         }
     }
 
@@ -53,10 +53,10 @@ final class CardsAppModel: ObservableObject {
         name: String,
         description: String,
         cards: [Card],
-        completion: @escaping () -> Void
+        completion: @escaping (Int64) -> Void
     ) {
-        store.saveDeck(id: id, name: name, description: description, cards: cards) { [weak self] error in
-            self?.handle(error, onSuccess: completion)
+        store.saveDeck(id: id, name: name, description: description, cards: cards) { [weak self] savedId, error in
+            self?.handle(error) { completion(savedId.int64Value) }
         }
     }
 
@@ -96,9 +96,11 @@ final class CardsAppModel: ObservableObject {
 
 struct ContentView: View {
     @StateObject private var model = CardsAppModel()
+    private var settings = LibrarySettings()
 
     var body: some View {
-        LibraryPresentationHost {
+        let theme = settings.theme
+        LibraryPresentationHost(fullscreenFirst: settings.fullscreenFirst) {
             TabView {
                 NavigationView {
                     CardsScreen()
@@ -117,7 +119,13 @@ struct ContentView: View {
                 }
             }
         }
+        .modifier(LibraryAddHost())
+        .modifier(LibraryPopupHost())
         .environmentObject(model)
+        .environment(\.libraryTheme, theme)
+        .preferredColorScheme(settings.appearance.scheme)
+        .accentColor(theme.accent)
+        .tint(theme.accent)
         .alert("Something went wrong", isPresented: errorAlertIsPresented) {
             Button("OK", role: .cancel) {
                 model.errorMessage = nil

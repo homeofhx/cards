@@ -27,16 +27,23 @@ final class CardPhotoAnchor {
 
 private struct PresentedLibraryItem: Identifiable {
     let id = UUID()
-    let item: LibraryItem
+    var item: LibraryItem
     let source: CardPhotoAnchor
     let sourceFrame: CGRect?
-    let image: UIImage?
+    var image: UIImage?
 
     init(item: LibraryItem, source: CardPhotoAnchor) {
         self.item = item
         self.source = source
         sourceFrame = source.frame
         image = item.imagePath.flatMap { UIImage(contentsOfFile: $0) }
+    }
+
+    mutating func refresh(_ updated: LibraryItem) {
+        if updated.imagePath != item.imagePath {
+            image = updated.imagePath.flatMap { UIImage(contentsOfFile: $0) }
+        }
+        item = updated
     }
 
     var usesCroppedArtwork: Bool {
@@ -77,7 +84,9 @@ extension EnvironmentValues {
 }
 
 struct LibraryPresentationHost<Content: View>: View {
+    @EnvironmentObject private var model: CardsAppModel
     @State private var selections: [PresentedLibraryItem] = []
+    let fullscreenFirst: Bool
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -89,12 +98,29 @@ struct LibraryPresentationHost<Content: View>: View {
 
             ForEach(Array(selections.enumerated()), id: \.element.id) { index, selection in
                 let next = selections.dropFirst(index + 1).first
-                LibraryPresentationView(selection: selection) {
+                LibraryPresentationView(selection: selection, fullscreenFirst: index == 0 && fullscreenFirst) {
                     if selections.last?.id == selection.id { selections.removeLast() }
                 }
                 .environment(\.libraryPresentation, presentation(next: next, owner: selection.id))
                 .allowsHitTesting(next == nil)
                 .accessibilityHidden(next != nil)
+            }
+        }
+        // Keep the presentation and its source anchor alive through edits.
+        .onReceive(model.$cards) { cards in
+            for index in selections.indices {
+                if case .card(let card) = selections[index].item,
+                   let updated = cards.first(where: { $0.id == card.id }) {
+                    selections[index].refresh(.card(updated))
+                }
+            }
+        }
+        .onReceive(model.$decks) { decks in
+            for index in selections.indices {
+                if case .deck(let deck) = selections[index].item,
+                   let updated = decks.first(where: { $0.id == deck.id }) {
+                    selections[index].refresh(.deck(updated))
+                }
             }
         }
     }
@@ -121,6 +147,7 @@ struct LibraryDetailLink<Label: View>: View {
                 .environment(\.cardPhotoSource, source)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(item.name)
     }
 }
 
@@ -148,28 +175,37 @@ extension View {
 }
 
 struct LibraryDetailBar: View {
-    let title: String
+    let item: LibraryItem
     let onBack: () -> Void
-    private let height: CGFloat = 44
+    @State private var editing = false
 
     var body: some View {
-        ZStack(alignment: .leading) {
-            Text(title)
-                .font(.headline)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 64)
-                .accessibilityAddTraits(.isHeader)
+        HStack(spacing: 4) {
             Button(action: onBack) {
-                Image(systemName: "chevron.backward")
-                    .font(.system(size: 17, weight: .semibold))
-                    .frame(width: height, height: height)
-                    .contentShape(Rectangle())
+                Image(systemName: "chevron.backward").frame(width: 44, height: 44)
             }
             .accessibilityLabel("Back")
-            .padding(.leading, 6)
+            Text(item.name)
+                .font(.largeTitle.bold())
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityAddTraits(.isHeader)
+            Button { editing = true } label: {
+                Image(systemName: "pencil").frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Edit")
         }
-        .frame(height: height)
+        .padding(.horizontal, 6)
+        .sheet(isPresented: $editing) {
+            NavigationView {
+                switch item {
+                case .card(let card): CardEditorScreen(card: card)
+                case .deck(let deck): DeckEditorScreen(deck: deck)
+                }
+            }
+            .navigationViewStyle(.stack)
+        }
     }
 }
 
@@ -189,6 +225,7 @@ struct CardPhotoAnchorView: UIViewRepresentable {
 
 private enum ArtworkMotionKind {
     case openDetail, closeDetail, openPhoto, closePhoto
+    case openFromGrid, closeToGrid
 }
 
 private struct ArtworkMotion: Identifiable {
@@ -201,19 +238,32 @@ private struct ArtworkMotion: Identifiable {
 }
 
 private struct LibraryPresentationView: View {
+    private enum PhotoOrigin { case library, detail }
+
     let selection: PresentedLibraryItem
     let onDismiss: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.libraryTheme) private var theme
     @State private var detailAnchor = CardPhotoAnchor()
     @State private var zoomAnchor = CardPhotoAnchor()
     @State private var motion: ArtworkMotion?
-    @State private var viewingPhoto = false
+    @State private var photoOrigin: PhotoOrigin?
+    private var viewingPhoto: Bool { photoOrigin != nil }
     @AccessibilityFocusState private var closeFocused: Bool
 
-    init(selection: PresentedLibraryItem, onDismiss: @escaping () -> Void) {
+    init(selection: PresentedLibraryItem, fullscreenFirst: Bool, onDismiss: @escaping () -> Void) {
         self.selection = selection
         self.onDismiss = onDismiss
-        _motion = State(initialValue: ArtworkMotion(kind: .openDetail, from: selection.artworkSourceFrame))
+        let direct: Bool
+        if case .card = selection.item {
+            direct = fullscreenFirst && selection.image != nil
+        } else {
+            direct = false
+        }
+        _photoOrigin = State(initialValue: direct ? .library : nil)
+        _motion = State(initialValue: ArtworkMotion(
+            kind: direct ? .openFromGrid : .openDetail, from: selection.artworkSourceFrame
+        ))
     }
 
     var body: some View {
@@ -238,7 +288,7 @@ private struct LibraryPresentationView: View {
                 let photoChrome = photoOpacity(progress, start: 0.65, end: 1)
                 let photoFrame = fittedPhotoFrame(in: screen)
                 ZStack(alignment: .topLeading) {
-                    Color(uiColor: .systemBackground)
+                    (theme.background ?? Color(uiColor: .systemBackground))
                         .ignoresSafeArea()
                         .opacity(detailBackground)
                     detail(chromeOpacity: detailChrome, photoFrame: photoFrame)
@@ -246,13 +296,22 @@ private struct LibraryPresentationView: View {
                         .accessibilityHidden(motion != nil || viewingPhoto)
 
                     if viewingPhoto || motion?.kind == .openPhoto {
-                        Color.black.ignoresSafeArea().opacity(photoBackground)
+                        fullscreenBackground
+                            .ignoresSafeArea()
+                            .statusBarHidden()
+                            .opacity(photoBackground)
                         if let image = selection.image, viewingPhoto {
-                            ZoomableCardPhoto(image: image, name: selection.item.name, anchor: zoomAnchor)
-                                .ignoresSafeArea()
-                                .opacity(motion == nil ? 1 : 0)
-                                .accessibilityHidden(motion != nil)
-                                .allowsHitTesting(motion == nil)
+                            ZoomableCardPhoto(
+                                image: image,
+                                name: selection.item.name,
+                                anchor: zoomAnchor,
+                                onTap: closePhoto,
+                                onSwipeUp: photoOrigin == .library ? showDetails : nil
+                            )
+                            .ignoresSafeArea()
+                            .opacity(motion == nil ? 1 : 0)
+                            .accessibilityHidden(motion != nil)
+                            .allowsHitTesting(motion == nil)
                         }
                         closeButton
                             .opacity(photoChrome)
@@ -265,6 +324,7 @@ private struct LibraryPresentationView: View {
                             for: motion,
                             progress: progress,
                             detailBackground: detailBackground,
+                            photoFrame: photoFrame,
                             safeFrame: safe
                         )
                         .allowsHitTesting(false)
@@ -298,13 +358,15 @@ private struct LibraryPresentationView: View {
             switch current.kind {
             case .openDetail:
                 break
-            case .closeDetail:
+            case .closeDetail, .closeToGrid:
                 onDismiss()
+            case .openFromGrid:
+                closeFocused = true
             case .openPhoto:
-                viewingPhoto = true
+                photoOrigin = .detail
                 closeFocused = true
             case .closePhoto:
-                viewingPhoto = false
+                photoOrigin = nil
             }
             motion = nil
         }
@@ -338,6 +400,14 @@ private struct LibraryPresentationView: View {
         }
     }
 
+    @ViewBuilder private var fullscreenBackground: some View {
+        if #available(iOS 16, *) {
+            Color.black.persistentSystemOverlays(.hidden)
+        } else {
+            Color.black
+        }
+    }
+
     private var closeButton: some View {
         Button(action: closePhoto) {
             Image(systemName: "xmark")
@@ -362,6 +432,12 @@ private struct LibraryPresentationView: View {
     }
 
     private func closePhoto() {
+        guard photoOrigin == .library else { return showDetails() }
+        guard motion == nil else { return }
+        motion = ArtworkMotion(kind: .closeToGrid, from: zoomAnchor.frame, to: selection.source.visibleFrame)
+    }
+
+    private func showDetails() {
         guard motion == nil, viewingPhoto else { return }
         motion = ArtworkMotion(
             kind: .closePhoto,
@@ -390,23 +466,26 @@ private struct LibraryPresentationView: View {
         switch motion?.kind {
         case .openDetail: ramp(progress, start, end)
         case .closeDetail: ramp(1 - progress, start, end)
+        case .closePhoto where photoOrigin == .library: ramp(progress, start, end)
+        case .openFromGrid, .closeToGrid: 0
         default: 1
         }
     }
 
     private func photoOpacity(_ progress: Double, start: Double, end: Double) -> Double {
         switch motion?.kind {
-        case .openPhoto: ramp(progress, start, end)
-        case .closePhoto: ramp(1 - progress, start, end)
+        case .openPhoto, .openFromGrid: ramp(progress, start, end)
+        case .closePhoto, .closeToGrid: ramp(1 - progress, start, end)
         default: viewingPhoto ? 1 : 0
         }
     }
 
     @ViewBuilder
     private func artwork(
-        for motion: ArtworkMotion, progress: Double, detailBackground: Double, safeFrame: CGRect
+        for motion: ArtworkMotion, progress: Double, detailBackground: Double, photoFrame: CGRect, safeFrame: CGRect
     ) -> some View {
-        if let from = motion.from, let to = motion.to ?? (motion.kind == .openDetail ? from : nil) {
+        let destination = motion.kind == .openFromGrid ? photoFrame : motion.to
+        if let from = motion.from, let to = destination ?? (motion.kind == .openDetail ? from : nil) {
             let eased = CGFloat(ramp(progress, 0, 1))
             let frame = CGRect(
                 x: from.minX + (to.minX - from.minX) * eased,
@@ -416,14 +495,14 @@ private struct LibraryPresentationView: View {
             )
             let detailCrop: CGFloat = selection.usesCroppedArtwork ? 1 : 0
             let crop: CGFloat = switch motion.kind {
-            case .openDetail: 1 + (detailCrop - 1) * eased
-            case .closeDetail: detailCrop + (1 - detailCrop) * eased
+            case .openDetail, .openFromGrid: 1 + (detailCrop - 1) * eased
+            case .closeDetail, .closeToGrid: detailCrop + (1 - detailCrop) * eased
             default: 0
             }
             CardArtwork(image: selection.image, size: frame.size, crop: crop)
                 .clipShape(RoundedRectangle(cornerRadius: 8 * crop))
                 .position(x: frame.midX - safeFrame.minX, y: frame.midY - safeFrame.minY)
-                .opacity(motion.to == nil ? 1 - detailBackground : 1)
+                .opacity(destination == nil ? 1 - detailBackground : 1)
         }
     }
 
@@ -470,9 +549,11 @@ private struct ZoomableCardPhoto: UIViewRepresentable {
     let image: UIImage
     let name: String
     let anchor: CardPhotoAnchor
+    let onTap: () -> Void
+    let onSwipeUp: (() -> Void)?
 
     func makeUIView(context: Context) -> CardPhotoScrollView {
-        let view = CardPhotoScrollView(image: image)
+        let view = CardPhotoScrollView(image: image, onTap: onTap, onSwipeUp: onSwipeUp)
         view.photo.accessibilityLabel = name
         anchor.view = view.photo
         return view
@@ -484,8 +565,13 @@ private struct ZoomableCardPhoto: UIViewRepresentable {
 private final class CardPhotoScrollView: UIScrollView, UIScrollViewDelegate {
     let photo: UIImageView
     private var viewport = CGSize.zero
+    private let onTap: () -> Void
+    private let onSwipeUp: (() -> Void)?
+    private let swipeUp = UISwipeGestureRecognizer()
 
-    init(image: UIImage) {
+    init(image: UIImage, onTap: @escaping () -> Void, onSwipeUp: (() -> Void)?) {
+        self.onTap = onTap
+        self.onSwipeUp = onSwipeUp
         photo = UIImageView(image: image)
         super.init(frame: .zero)
         addSubview(photo)
@@ -508,6 +594,19 @@ private final class CardPhotoScrollView: UIScrollView, UIScrollViewDelegate {
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:)))
         doubleTap.numberOfTapsRequired = 2
         addGestureRecognizer(doubleTap)
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+        tap.require(toFail: doubleTap)
+        addGestureRecognizer(tap)
+        if let onSwipeUp {
+            swipeUp.direction = .up
+            swipeUp.addTarget(self, action: #selector(swipedUp))
+            addGestureRecognizer(swipeUp)
+            panGestureRecognizer.require(toFail: swipeUp)
+            photo.accessibilityCustomActions?.append(UIAccessibilityCustomAction(name: "Show card details") { _ in
+                onSwipeUp()
+                return true
+            })
+        }
     }
 
     required init?(coder: NSCoder) { nil }
@@ -526,10 +625,15 @@ private final class CardPhotoScrollView: UIScrollView, UIScrollViewDelegate {
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { photo }
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        swipeUp.isEnabled = zoomScale == minimumZoomScale
         let x = max((bounds.width - contentSize.width) / 2, 0)
         let y = max((bounds.height - contentSize.height) / 2, 0)
         contentInset = UIEdgeInsets(top: y, left: x, bottom: y, right: x)
     }
+
+    @objc private func tapped() { onTap() }
+
+    @objc private func swipedUp() { onSwipeUp?() }
 
     @objc private func doubleTapped(_ tap: UITapGestureRecognizer) {
         toggleZoom(at: tap.location(in: photo))

@@ -13,21 +13,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -37,6 +36,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import hx.cards.model.Card as CardModel
@@ -50,7 +51,8 @@ private fun Deck.coverImageModifier(): Modifier =
     if (coverPath.isNullOrBlank()) Modifier else Modifier.deckCoverTransition(id)
 
 @Composable
-fun DecksScreen(
+internal fun DecksScreen(
+    addMotion: LibraryAddMotion,
     decks: List<Deck>,
     onAddDeck: () -> Unit,
     onDeckClick: (Deck) -> Unit,
@@ -58,10 +60,12 @@ fun DecksScreen(
     onDelete: (Deck) -> Unit,
     onBackup: () -> Unit,
     onRestore: () -> Unit,
-    onAbout: () -> Unit,
+    onSettings: () -> Unit,
     bottomBar: @Composable () -> Unit,
 ) {
-    var query by rememberSaveable { mutableStateOf("") }
+    val settings = LocalLibrarySettings.current
+    val searchField = rememberTextFieldState()
+    val query = searchField.text.toString()
     var searching by rememberSaveable { mutableStateOf(false) }
     var confirmRestore by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
@@ -69,31 +73,36 @@ fun DecksScreen(
         decks.filter { it.name.contains(query.trim(), ignoreCase = true) }
     }
 
-    Scaffold(
+    LaunchedEffect(addMotion.addedId) {
+        if (addMotion.addedId != null) {
+            searchField.clearText()
+            searching = false
+        }
+    }
+
+    LibraryScaffold(
+        itemCount = results.size,
         topBar = {
             SearchableTopBar(
                 title = "Decks",
-                query = query,
+                searchField = searchField,
                 searching = searching,
-                onQueryChange = { query = it },
                 onSearchingChange = { searching = it },
                 onBackup = onBackup,
                 onRestore = { confirmRestore = true },
-                onAbout = onAbout,
+                onSettings = onSettings,
             )
         },
         bottomBar = bottomBar,
         floatingActionButton = {
-            FloatingActionButton(onClick = onAddDeck) {
-                Icon(Icons.Default.Add, contentDescription = "Add Deck")
-            }
+            LibraryAddButton(addMotion, "Add Deck", onAddDeck)
         },
-    ) { padding ->
+    ) { listPadding, onMenuVisibilityChange ->
         when {
             query.isNotBlank() -> SearchResults(
                 entries = results,
                 emptyMessage = "No decks found",
-                modifier = Modifier.padding(padding),
+                contentPadding = listPadding,
                 key = Deck::id,
                 name = Deck::name,
                 imagePath = Deck::coverPath,
@@ -105,26 +114,29 @@ fun DecksScreen(
                 imageModifier = { it.coverImageModifier() },
             )
 
-            decks.isEmpty() -> EmptyState("No Decks", Modifier.padding(padding))
-            else -> LazyVerticalGrid(
-                columns = GridCells.Adaptive(150.dp),
-                modifier = Modifier.fillMaxSize().padding(padding).padding(8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(decks, key = Deck::id) { deck ->
-                    LibraryItemTile(
-                        name = deck.name,
-                        imagePath = deck.coverPath,
-                        placeholder = if (deck.cards.isEmpty()) "NO CARDS" else "NO PHOTO",
-                        actionDescription = "Deck actions",
-                        deleteConfirmation = "Do you really want to delete this deck? You can't undo this operation!",
-                        onClick = { onDeckClick(deck) },
-                        onEdit = { onEdit(deck) },
-                        onDelete = { onDelete(deck) },
-                        imageModifier = deck.coverImageModifier(),
-                    )
-                }
+            decks.isEmpty() -> EmptyState("No Decks", Modifier)
+            else -> LibraryGrid(
+                addMotion = addMotion,
+                entries = decks,
+                id = Deck::id,
+                imagePath = Deck::coverPath,
+                imageOnly = settings.hideDeckName,
+                modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                contentPadding = listPadding,
+            ) { deck, ratio ->
+                LibraryItemTile(
+                    onMenuVisibilityChange = onMenuVisibilityChange,
+                    name = deck.name,
+                    imageRatio = ratio,
+                    imagePath = deck.coverPath,
+                    placeholder = if (deck.cards.isEmpty()) "NO CARDS" else "NO PHOTO",
+                    actionDescription = "Deck actions",
+                    deleteConfirmation = "Do you really want to delete this deck? You can't undo this operation!",
+                    onClick = { onDeckClick(deck) },
+                    onEdit = { onEdit(deck) },
+                    onDelete = { onDelete(deck) },
+                    imageModifier = deck.coverImageModifier(),
+                )
             }
         }
     }
@@ -139,21 +151,18 @@ fun DecksScreen(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DeckDetailScreen(
     deck: Deck,
     onBack: () -> Unit,
+    onEdit: () -> Unit,
     onCardClick: (CardModel) -> Unit,
 ) {
+    val settings = LocalLibrarySettings.current
     val coverId = deck.cards.firstOrNull()?.id
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(deck.name) },
-                navigationIcon = { BackButton(onBack) },
-            )
-        },
+        modifier = Modifier.systemNavigationBarBackground(),
+        topBar = { BackTopBar(deck.name, onBack, onEdit, "Edit Deck") },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             if (deck.description.isNotBlank()) {
@@ -168,30 +177,35 @@ fun DeckDetailScreen(
                 }
             }
             Text(
-                text = if (deck.cards.isEmpty()) "No cards in this deck" else "Cards in this deck",
+                text = if (deck.cards.size == 1) "1 card in this deck" else "${deck.cards.size} cards in this deck",
                 modifier = Modifier.padding(16.dp),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.primary,
             )
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(120.dp),
+            LibraryGrid(
+                entries = deck.cards,
+                id = CardModel::id,
+                imagePath = CardModel::imagePath,
+                imageOnly = settings.hideCardName,
                 modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(deck.cards, key = CardModel::id) { card ->
-                    val coverTransition = if (card.id == coverId) deck.coverImageModifier() else Modifier
-                    Card(
-                        modifier = Modifier.fillMaxWidth().clickable { onCardClick(card) },
-                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                    ) {
-                        Column {
-                            ImageOrPlaceholder(
-                                card.imagePath,
-                                "NO PHOTO",
-                                120,
-                                modifier = coverTransition.cardImageTransition(card.id),
-                            )
+            ) { card, ratio ->
+                val coverTransition = if (card.id == coverId) deck.coverImageModifier() else Modifier
+                Card(
+                    modifier = Modifier.fillMaxWidth().clickable { onCardClick(card) }.semantics {
+                        if (settings.hideCardName) contentDescription = card.name
+                    },
+                    colors = libraryTileColors(),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                ) {
+                    Column {
+                        ImageOrPlaceholder(
+                            card.imagePath,
+                            "NO PHOTO",
+                            height = if (settings.density == GridDensity.Normal) 120 else settings.density.imageHeight,
+                            imageRatio = ratio,
+                            modifier = coverTransition.cardImageTransition(card.id),
+                        )
+                        if (!settings.hideCardName) {
                             Text(
                                 text = card.name,
                                 modifier = Modifier.padding(8.dp),
@@ -207,7 +221,6 @@ fun DeckDetailScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddDeckScreen(
     deckToEdit: Deck?,
@@ -224,12 +237,8 @@ fun AddDeckScreen(
     }
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(if (deckToEdit == null) "Add Deck" else "Edit Deck") },
-                navigationIcon = { BackButton(onBack) },
-            )
-        },
+        modifier = Modifier.systemNavigationBarBackground(),
+        topBar = { BackTopBar(if (deckToEdit == null) "Add Deck" else "Edit Deck", onBack) },
     ) { padding ->
         Column(
             modifier = Modifier.padding(padding).padding(16.dp),

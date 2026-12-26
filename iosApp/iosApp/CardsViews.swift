@@ -5,17 +5,16 @@ import SharedLogic
 struct CardsScreen: View {
     @EnvironmentObject private var model: CardsAppModel
     @State private var showingEditor = false
-    @State private var showingAbout = false
+    private var settings = LibrarySettings()
     @State private var cardToEdit: Card?
     @State private var cardToDelete: Card?
     @State private var searchText = ""
-    private let columns = [
-        GridItem(.flexible(), spacing: 12),
-        GridItem(.flexible()),
-    ]
+    @State private var barsHidden = false
+    @State private var addition: LibraryAddition?
 
     private var searchResults: [Card] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return model.cards }
         return model.cards.filter { $0.name.localizedCaseInsensitiveContains(query) }
     }
 
@@ -23,6 +22,7 @@ struct CardsScreen: View {
         Group {
             if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 SearchResultsList(
+                    barsHidden: $barsHidden,
                     entries: searchResults.map(LibraryItem.card),
                     emptyMessage: "No cards found"
                 )
@@ -31,29 +31,26 @@ struct CardsScreen: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView {
-                    LazyVGrid(columns: columns, spacing: 12) {
-                        ForEach(model.cards, id: \.id) { card in
-                            LibraryDetailLink(item: .card(card)) {
-                                LibraryTile(name: card.name, imagePath: card.imagePath, placeholder: "NO PHOTO")
-                            }
-                            .contextMenu {
-                                Button {
-                                    cardToEdit = card
-                                    showingEditor = true
-                                } label: {
-                                    Label("Edit", systemImage: "pencil")
-                                }
-                                Button(role: .destructive) {
-                                    cardToDelete = card
-                                } label: {
-                                    Label("Delete", systemImage: "trash")
-                                }
-                            }
-                        }
+                LibraryScrollView(barsHidden: $barsHidden, adding: addition != nil) {
+                    LibraryGrid(
+                        entries: model.cards, id: \.id, item: LibraryItem.card,
+                        columns: settings.density.columnCount,
+                        imageHeight: settings.hideCardName ? nil : settings.density.imageHeight,
+                        addition: $addition
+                    ) { card, photo in
+                        LibraryTile(
+                            item: .card(card),
+                            photo: photo,
+                            onEdit: {
+                                cardToEdit = card
+                                showingEditor = true
+                            },
+                            onDelete: { cardToDelete = card }
+                        )
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
+                    .padding(.bottom, barsHidden ? 0 : 72)
                 }
             }
         }
@@ -63,28 +60,20 @@ struct CardsScreen: View {
             onDelete: model.delete
         )
         .navigationTitle("Cards")
-        .librarySearch(text: $searchText, prompt: "Search cards")
-        .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                BackupRestoreMenu {
-                    showingAbout = true
-                }
-            }
-        }
-        .background {
-            NavigationLink(
-                destination: AboutScreen(),
-                isActive: $showingAbout,
-                label: { EmptyView() }
-            )
-            .hidden()
-        }
+        .librarySearch(text: $searchText, prompt: "Search cards", barsHidden: barsHidden)
+        .libraryBackground()
+        .libraryMenu()
+        .libraryBarsHidden(barsHidden)
+        .onChange(of: searchResults.count) { _ in barsHidden = false }
         .overlay(alignment: .bottomTrailing) {
-            FloatingAddButton(accessibilityLabel: "Add Card") {
-                cardToEdit = nil
-                showingEditor = true
+            if !barsHidden {
+                FloatingAddButton(kind: .card) { saved in
+                    searchText = ""
+                    barsHidden = false
+                    addition = saved
+                }
+                .padding()
             }
-            .padding()
         }
         .sheet(isPresented: $showingEditor) {
             NavigationView {
@@ -108,7 +97,7 @@ struct CardDetailScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            LibraryDetailBar(title: card.name, onBack: onBack)
+            LibraryDetailBar(item: .card(card), onBack: onBack)
                 .opacity(chromeOpacity)
 
             ScrollView {
@@ -152,26 +141,35 @@ struct CardDetailScreen: View {
 }
 
 struct CardEditorScreen: View {
+    private var settings = LibrarySettings()
     @EnvironmentObject private var model: CardsAppModel
     @Environment(\.dismiss) private var dismiss
     private let card: Card?
+    private let finishAdd: ((Int64?) -> Void)?
     @State private var name: String
     @State private var note: String
     @State private var imagePath: String?
     @State private var showingScanner = false
     @State private var showingGallery = false
 
-    init(card: Card?) {
+    init(card: Card?, finishAdd: ((Int64?) -> Void)? = nil) {
+        self.finishAdd = finishAdd
         self.card = card
         _name = State(initialValue: card?.name ?? "")
         _note = State(initialValue: card?.note ?? "")
         _imagePath = State(initialValue: card?.imagePath)
     }
 
+    private func finish(_ id: Int64?) {
+        if let finishAdd { finishAdd(id) } else { dismiss() }
+    }
+
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
-                LocalImage(path: imagePath, placeholder: "NO PHOTO", height: 200, contentMode: .fit)
+                if let imagePath, !imagePath.isEmpty {
+                    LocalImage(path: imagePath, placeholder: "NO PHOTO", height: 200, contentMode: .fit)
+                }
                 HStack {
                     Button("Scan Card") {
                         showingScanner = true
@@ -192,7 +190,7 @@ struct CardEditorScreen: View {
                         name: name.trimmingCharacters(in: .whitespacesAndNewlines),
                         note: note.trimmingCharacters(in: .whitespacesAndNewlines),
                         imagePath: imagePath,
-                        completion: dismiss.callAsFunction
+                        completion: { finish($0) }
                     )
                 }
                 .buttonStyle(.borderedProminent)
@@ -201,15 +199,16 @@ struct CardEditorScreen: View {
             }
             .padding()
         }
+        .libraryBackground()
         .navigationTitle(card == nil ? "Add Card" : "Edit Card")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button("Cancel") { dismiss() }
+                Button("Cancel") { finish(nil) }
             }
         }
         .fullScreenCover(isPresented: $showingScanner) {
-            CardScanner { imagePath = $0 }
+            CardScanner(speedUpScanning: settings.speedUpScanning) { imagePath = $0 }
         }
         .sheet(isPresented: $showingGallery) {
             ImagePicker { image in

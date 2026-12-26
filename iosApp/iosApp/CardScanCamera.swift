@@ -12,7 +12,8 @@ struct CardScanPhoto {
 
 final class CardScanCamera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBufferDelegate,
     AVCapturePhotoCaptureDelegate {
-    static let holdDuration: TimeInterval = 0.5
+    let holdDuration: TimeInterval
+    private let frameInterval: TimeInterval
 
     @Published private(set) var photo: CardScanPhoto?
     @Published private(set) var holdStartedAt: TimeInterval?
@@ -48,6 +49,13 @@ final class CardScanCamera: NSObject, ObservableObject, AVCaptureVideoDataOutput
     private var geometryVersion = 0
     private var anchor: [CGPoint]?
     private var lastDetection: TimeInterval = 0
+
+    init(speedUpScanning: Bool) {
+        holdDuration = speedUpScanning ? 0.2 : 0.5
+        // Allow two frame checks within the shorter hold.
+        frameInterval = speedUpScanning ? 0.1 : 0.12
+        super.init()
+    }
 
     func start() {
         guard photo == nil, !wantsCamera else { return }
@@ -230,7 +238,7 @@ final class CardScanCamera: NSObject, ObservableObject, AVCaptureVideoDataOutput
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer, from connection: AVCaptureConnection) {
         let now = ProcessInfo.processInfo.systemUptime
-        guard let currentRun = activeRun, pending == nil, now - lastFrame >= 0.12,
+        guard let currentRun = activeRun, pending == nil, now - lastFrame >= frameInterval,
             viewport.width > 0, viewport.height > 0,
             let buffer = CMSampleBufferGetImageBuffer(sample) else { return }
         lastFrame = now
@@ -266,7 +274,7 @@ final class CardScanCamera: NSObject, ObservableObject, AVCaptureVideoDataOutput
             holdStartedAt = time
         }
         lastDetection = time
-        if time - steadySince >= Self.holdDuration { capture() }
+        if time - steadySince >= holdDuration { capture() }
     }
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {

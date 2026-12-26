@@ -1,17 +1,19 @@
 import SwiftUI
 
 extension View {
-    func librarySearch(text: Binding<String>, prompt: String) -> some View {
-        modifier(LibrarySearch(text: text, prompt: prompt))
+    func librarySearch(text: Binding<String>, prompt: String, barsHidden: Bool) -> some View {
+        modifier(LibrarySearch(text: text, prompt: prompt, barsHidden: barsHidden))
     }
 }
 
 private struct LibrarySearch: ViewModifier {
     @Binding var text: String
     let prompt: String
+    let barsHidden: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isLibraryDetailPresented) private var detailPresented
+    @Environment(\.libraryTheme) private var theme
     @State private var isOpen = false
     @FocusState private var focused: Bool
     private let duration = 0.24
@@ -19,7 +21,7 @@ private struct LibrarySearch: ViewModifier {
     func body(content: Content) -> some View {
         content
             .safeAreaInset(edge: .top, spacing: 0) {
-                if isOpen {
+                if isOpen && !barsHidden {
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass")
                             .foregroundStyle(.secondary)
@@ -34,7 +36,7 @@ private struct LibrarySearch: ViewModifier {
                     .background(Color(uiColor: .secondarySystemFill), in: RoundedRectangle(cornerRadius: 12))
                     .padding(.horizontal, 16)
                     .padding(.vertical, 6)
-                    .background(Color(uiColor: .systemBackground))
+                    .background(theme.background ?? Color(uiColor: .systemBackground))
                     .transition(.modifier(active: SearchReveal(progress: 0), identity: SearchReveal(progress: 1)))
                 }
             }
@@ -61,6 +63,9 @@ private struct LibrarySearch: ViewModifier {
                 } else if !isOpen {
                     text = ""
                 }
+            }
+            .onChange(of: barsHidden) { hidden in
+                if hidden { focused = false }
             }
             .onChange(of: detailPresented) { presented in
                 if presented { focused = false }

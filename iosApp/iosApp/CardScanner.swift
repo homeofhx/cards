@@ -7,9 +7,13 @@ private let scanGreen = Color(red: 0.40, green: 0.90, blue: 0.68)
 struct CardScanner: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
-    @StateObject private var camera = CardScanCamera()
-
+    @StateObject private var camera: CardScanCamera
     let onConfirm: (String) -> Void
+
+    init(speedUpScanning: Bool, onConfirm: @escaping (String) -> Void) {
+        _camera = StateObject(wrappedValue: CardScanCamera(speedUpScanning: speedUpScanning))
+        self.onConfirm = onConfirm
+    }
 
     var body: some View {
         ZStack {
@@ -50,7 +54,11 @@ struct CardScanner: View {
                 let showCaptureProgress = camera.holdStartedAt != nil || camera.isCapturing
                 CameraPreview(camera: camera, ready: camera.isReady)
                 ScanOutline(corners: corners, color: showCaptureProgress ? scanGreen : .white)
-                CaptureHint(holdStartedAt: camera.holdStartedAt, isCapturing: camera.isCapturing)
+                CaptureHint(
+                    holdStartedAt: camera.holdStartedAt,
+                    holdDuration: camera.holdDuration,
+                    isCapturing: camera.isCapturing
+                )
                     .padding(.horizontal, 16)
                     .frame(width: layout.size.width, height: max(0, corners[0].y - 12), alignment: .bottom)
             }
@@ -109,6 +117,7 @@ struct CardScanner: View {
 
 private struct CaptureHint: View {
     let holdStartedAt: TimeInterval?
+    let holdDuration: TimeInterval
     let isCapturing: Bool
 
     var body: some View {
@@ -141,7 +150,7 @@ private struct CaptureHint: View {
         if isCapturing { return 1 }
         guard let holdStartedAt else { return nil }
         let elapsed = ProcessInfo.processInfo.systemUptime - holdStartedAt
-        return CGFloat(min(1, max(0, elapsed / CardScanCamera.holdDuration)))
+        return CGFloat(min(1, max(0, elapsed / holdDuration)))
     }
 }
 

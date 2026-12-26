@@ -1,6 +1,7 @@
 package hx.cards.ui
 
 import android.graphics.Bitmap
+import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import androidx.camera.core.Camera
@@ -94,7 +95,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.min
 
-private const val HOLD_MILLIS = 500L
 private const val FRAME_INTERVAL_MILLIS = 100L
 private val ScanGreen = Color(0xFF67E5AE)
 
@@ -117,8 +117,16 @@ fun CardScanner(onCancel: () -> Unit, onConfirm: (String) -> Unit) {
         ),
     ) {
         val view = LocalView.current
+        val transparentNavigationBar = LocalLibrarySettings.current.transparentNavigationBar
         SideEffect {
             val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+            if (transparentNavigationBar) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = false
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                    @Suppress("DEPRECATION")
+                    window.navigationBarColor = android.graphics.Color.TRANSPARENT
+                }
+            }
             WindowCompat.getInsetsController(window, view).apply {
                 isAppearanceLightStatusBars = false
                 isAppearanceLightNavigationBars = false
@@ -169,6 +177,7 @@ private fun LiveCardCamera(
     onError: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    val holdMillis = if (LocalLibrarySettings.current.speedUpScanning) 200L else 500L
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val deliverPhoto by rememberUpdatedState(onPhoto)
@@ -185,7 +194,7 @@ private fun LiveCardCamera(
     var torchOn by remember { mutableStateOf(false) }
     var changingTorch by remember { mutableStateOf(false) }
 
-    DisposableEffect(previewView, lifecycleOwner, viewportSize) {
+    DisposableEffect(previewView, lifecycleOwner, viewportSize, holdMillis) {
         if (viewportSize == IntSize.Zero) return@DisposableEffect onDispose {}
         val guide = scanGuide(viewportSize.width.toFloat(), viewportSize.height.toFloat())
         val mainExecutor = ContextCompat.getMainExecutor(context)
@@ -312,7 +321,7 @@ private fun LiveCardCamera(
                 }
                 holdStartedAt = steadySince
                 lastDetection = now
-                if (now - steadySince >= HOLD_MILLIS) takePhoto()
+                if (now - steadySince >= holdMillis) takePhoto()
             }
         }
         providerFuture.addListener({
@@ -373,7 +382,7 @@ private fun LiveCardCamera(
                 .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
             contentAlignment = Alignment.BottomCenter,
         ) {
-            CaptureHint(holdStartedAt, capturing)
+            CaptureHint(holdStartedAt, capturing, holdMillis)
         }
         Box(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 20.dp, vertical = 16.dp)) {
             val canCapture = ready && !capturing && !changingTorch
@@ -406,13 +415,13 @@ private fun LiveCardCamera(
 }
 
 @Composable
-private fun CaptureHint(holdStartedAt: Long?, capturing: Boolean) {
+private fun CaptureHint(holdStartedAt: Long?, capturing: Boolean, holdMillis: Long) {
     val fill = remember(holdStartedAt) { Animatable(0f) }
-    LaunchedEffect(holdStartedAt) {
+    LaunchedEffect(holdStartedAt, holdMillis) {
         if (holdStartedAt != null) {
-            val elapsed = (SystemClock.elapsedRealtime() - holdStartedAt).coerceIn(0L, HOLD_MILLIS)
-            fill.snapTo(elapsed.toFloat() / HOLD_MILLIS)
-            fill.animateTo(1f, tween((HOLD_MILLIS - elapsed).toInt(), easing = LinearEasing))
+            val elapsed = (SystemClock.elapsedRealtime() - holdStartedAt).coerceIn(0L, holdMillis)
+            fill.snapTo(elapsed.toFloat() / holdMillis)
+            fill.animateTo(1f, tween((holdMillis - elapsed).toInt(), easing = LinearEasing))
         }
     }
     val progress = when {
